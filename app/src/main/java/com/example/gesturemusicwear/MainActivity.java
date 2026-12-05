@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
@@ -39,6 +40,7 @@ import android.widget.ProgressBar;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import java.text.SimpleDateFormat;
+import java.util.ArrayList;
 import java.util.Date;
 import java.util.List;
 import java.util.Locale;
@@ -78,6 +80,14 @@ public class MainActivity extends Activity implements SensorEventListener {
     private static final long GESTURE_COOLDOWN_MS = 650L;
     private static final long CROSS_GESTURE_DEBOUNCE_MS = 300L;
     private long mLastGuardNotifyTime = 0L;
+
+    // Permission request
+    private static final int PERMISSION_REQUEST_CODE = 42;
+    private static final String[] REQUIRED_PERMISSIONS = new String[]{
+            android.Manifest.permission.HIGH_SAMPLING_RATE_SENSORS,
+            android.Manifest.permission.POST_NOTIFICATIONS,
+            android.Manifest.permission.BLUETOOTH_CONNECT
+    };
 
     // Gesture detectors
     private WristRotationDetector mWristDetector;
@@ -193,6 +203,8 @@ public class MainActivity extends Activity implements SensorEventListener {
             // Keep AMOLED screen awake while app is open
             getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
 
+            requestRuntimePermissions();
+
             loadPreferences();
 
             initDetectors();
@@ -203,6 +215,7 @@ public class MainActivity extends Activity implements SensorEventListener {
             if (mSensorManager != null) {
                 mGyroscope = mSensorManager.getDefaultSensor(Sensor.TYPE_GYROSCOPE);
                 mAccelerometer = mSensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER);
+                logSensorAvailability();
             }
 
             buildNativeWearUI();
@@ -218,6 +231,59 @@ public class MainActivity extends Activity implements SensorEventListener {
         } catch (Throwable t) {
             Log.e(TAG, "Fatal error in onCreate", t);
             showErrorDiagnostics(t);
+        }
+    }
+
+    private void requestRuntimePermissions() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+            return; // Permissions are granted at install time on older versions
+        }
+        ArrayList<String> toRequest = new ArrayList<>();
+        for (String perm : REQUIRED_PERMISSIONS) {
+            if (checkSelfPermission(perm) != PackageManager.PERMISSION_GRANTED) {
+                toRequest.add(perm);
+            }
+        }
+        if (!toRequest.isEmpty()) {
+            requestPermissions(toRequest.toArray(new String[0]), PERMISSION_REQUEST_CODE);
+        }
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == PERMISSION_REQUEST_CODE) {
+            for (int i = 0; i < permissions.length; i++) {
+                Log.i(TAG, "Permission " + permissions[i] + ": " +
+                        (grantResults[i] == PackageManager.PERMISSION_GRANTED ? "GRANTED" : "DENIED"));
+                addDiagnosticLog("Permission " + permissions[i] + ": " +
+                        (grantResults[i] == PackageManager.PERMISSION_GRANTED ? "GRANTED" : "DENIED"));
+            }
+            // Re-register sensors if HIGH_SAMPLING_RATE_SENSORS was granted
+            if (mSensorsActive) {
+                registerSensors();
+            }
+        }
+    }
+
+    private void logSensorAvailability() {
+        if (mGyroscope != null) {
+            Log.i(TAG, "Gyroscope: " + mGyroscope.getName() + ", vendor: " + mGyroscope.getVendor() +
+                    ", maxRange: " + mGyroscope.getMaximumRange() + ", resolution: " + mGyroscope.getResolution() +
+                    ", minDelay: " + mGyroscope.getMinDelay());
+            addDiagnosticLog("Gyro OK: " + mGyroscope.getName());
+        } else {
+            Log.e(TAG, "Gyroscope NOT AVAILABLE");
+            addDiagnosticLog("Gyro: NOT AVAILABLE");
+        }
+        if (mAccelerometer != null) {
+            Log.i(TAG, "Accelerometer: " + mAccelerometer.getName() + ", vendor: " + mAccelerometer.getVendor() +
+                    ", maxRange: " + mAccelerometer.getMaximumRange() + ", resolution: " + mAccelerometer.getResolution() +
+                    ", minDelay: " + mAccelerometer.getMinDelay());
+            addDiagnosticLog("Accel OK: " + mAccelerometer.getName());
+        } else {
+            Log.e(TAG, "Accelerometer NOT AVAILABLE");
+            addDiagnosticLog("Accel: NOT AVAILABLE");
         }
     }
 
@@ -1372,8 +1438,14 @@ public class MainActivity extends Activity implements SensorEventListener {
 
         // Update live sensors
         if (mDiagnosticsLiveSensorsText != null) {
+            String sensorState = mSensorRegistrationOk
+                    ? "Сенсоры: OK • событий " + mSensorEventCount
+                    : "Сенсоры: ОШИБКА регистрации";
+            String gyroAvail = (mGyroscope != null) ? mGyroscope.getName() : "НЕТ";
+            String accelAvail = (mAccelerometer != null) ? mAccelerometer.getName() : "НЕТ";
             mDiagnosticsLiveSensorsText.setText(String.format(Locale.US,
-                "Гиро: X:%.2f Y:%.2f Z:%.2f\nАксель: X:%.2f Y:%.2f Z:%.2f",
+                "%s\nГиро: %s\nАксель: %s\n\nГиро: X:%.2f Y:%.2f Z:%.2f\nАксель: X:%.2f Y:%.2f Z:%.2f",
+                sensorState, gyroAvail, accelAvail,
                 mLastGx, mLastGy, mLastGz, mLastAx, mLastAy, mLastAz
             ));
         }
@@ -1742,9 +1814,7 @@ public class MainActivity extends Activity implements SensorEventListener {
         // latest values). Feeding on every event duplicated acc samples with tiny dt,
         // which inflated jerk in FistClenchDetector and caused phantom arming.
         if (event.sensor.getType() == Sensor.TYPE_ACCELEROMETER) {
-            long eventMs = event.timestamp > 0L
-                    ? event.timestamp / 1_000_000L
-                    : System.currentTimeMillis();
+            long eventMs = event.timestamp / 1_000_000L; // nanoseconds since boot -> milliseconds
             processSensors(eventMs, mLastGx, mLastGy, mLastGz, mLastAx, mLastAy, mLastAz);
         }
         updateLiveSensorsUI();
@@ -1964,18 +2034,17 @@ public class MainActivity extends Activity implements SensorEventListener {
                 Log.e(TAG, "Device reports no vibrator");
                 return;
             }
-            if (v != null) {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    v.vibrate(VibrationEffect.createWaveform(new long[]{0, 50, 60, 80}, -1));
-                    return;
-                }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                // Double pulse: short-strong-short pattern
+                v.vibrate(VibrationEffect.createWaveform(new long[]{0, 40, 50, 60}, new int[]{0, 200, 0, 255}, -1));
+                return;
             }
         } catch (Throwable ignored) {}
         vibrateFeedback(90);
     }
 
     private void triggerGestureAction(final String gestureName, final String actionName, final int keycode) {
-        vibrateFeedback(60);
+        vibrateFeedback(70);
 
         // Update statistics
         if (keycode == KeyEvent.KEYCODE_MEDIA_NEXT) {
@@ -2103,8 +2172,10 @@ public class MainActivity extends Activity implements SensorEventListener {
             String sensorState = mSensorRegistrationOk
                     ? "Сенсоры: OK • событий " + mSensorEventCount
                     : "Сенсоры: ОШИБКА регистрации";
+            String gyroAvail = (mGyroscope != null) ? mGyroscope.getName() : "НЕТ";
+            String accelAvail = (mAccelerometer != null) ? mAccelerometer.getName() : "НЕТ";
             String gyroLine = sensorState + "\n" + String.format(Locale.US,
-                "Гиро: X:%+.1f Y:%+.1f Z:%+.1f rad/s", mLastGx, mLastGy, mLastGz);
+                "Гиро: %s\nАксель: %s\n\nГиро: X:%+.1f Y:%+.1f Z:%+.1f rad/s", gyroAvail, accelAvail, mLastGx, mLastGy, mLastGz);
             if (mWristDetector != null
                     && (mActiveTrainingGesture == TRAINING_OUTWARD
                         || mActiveTrainingGesture == TRAINING_INWARD)) {
@@ -2121,6 +2192,18 @@ public class MainActivity extends Activity implements SensorEventListener {
             float speed = (float) Math.sqrt(mLastGx * mLastGx + mLastGy * mLastGy + mLastGz * mLastGz);
             int percent = Math.min(100, (int) (speed * 20));
             mSensorsIntensityBar.setProgress(percent);
+        }
+        if (mSensorsTriggerAlert != null) {
+            if (!mSensorRegistrationOk) {
+                mSensorsTriggerAlert.setText("❌ Сенсоры не зарегистрированы");
+                mSensorsTriggerAlert.setTextColor(0xFFEF4444);
+            } else if (mSensorEventCount == 0) {
+                mSensorsTriggerAlert.setText("⏳ Ожидание данных сенсоров...");
+                mSensorsTriggerAlert.setTextColor(0xFFFBBF24);
+            } else {
+                mSensorsTriggerAlert.setText("✅ Датчики активны");
+                mSensorsTriggerAlert.setTextColor(0xFF22C55E);
+            }
         }
     }
 
@@ -2139,8 +2222,13 @@ public class MainActivity extends Activity implements SensorEventListener {
                 return;
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                v.vibrate(VibrationEffect.createOneShot(
-                        milliseconds, VibrationEffect.DEFAULT_AMPLITUDE));
+                // Use predefined click effect for short durations, otherwise one-shot with strong amplitude
+                if (milliseconds <= 30) {
+                    v.vibrate(VibrationEffect.createPredefined(VibrationEffect.EFFECT_CLICK));
+                } else {
+                    v.vibrate(VibrationEffect.createOneShot(
+                            milliseconds, VibrationEffect.EFFECT_CLICK));
+                }
             } else {
                 v.vibrate(milliseconds);
             }

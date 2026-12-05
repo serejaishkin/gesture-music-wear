@@ -6,9 +6,8 @@ import java.util.Iterator;
 /**
  * Universal wrist rotation detector for track switching.
  *
- * Simplified and more sensitive version for better real-world detection.
- * Auto-detects the dominant rotation axis (Gyro X, Y, or Z), applies
- * low-pass filtering and trapezoidal angle integration over a sliding window.
+ * Auto-detects the dominant rotation axis (Gyro X, Y, or Z) using variance analysis,
+ * applies low-pass filtering and trapezoidal angle integration over a sliding window.
  * Requires peak angular velocity AND cumulative angle threshold.
  * Acceleration magnitude is used only as an impact/noise gate.
  */
@@ -40,7 +39,7 @@ public class WristRotationDetector {
     private float antiNoiseAccMag;
     private boolean leftHand;
 
-    private static final float ALPHA = 0.8f; // Increased for smoother filtering
+    private static final float ALPHA = 0.8f; // Low-pass filter coefficient
     private final ArrayList<Sample> samples = new ArrayList<>();
     private long lastGestureTime = 0;
     private long idleStartTime = 0;
@@ -110,31 +109,42 @@ public class WristRotationDetector {
 
         if (samples.size() < 2) return RESULT_NONE;
 
-        // Simplified axis selection - use the axis with higher total movement
-        float totalSpeedX = 0;
-        float totalSpeedY = 0;
-        float totalSpeedZ = 0;
+        // Variance-based dominant axis selection (more robust than sum of absolute values)
+        float meanX = 0, meanY = 0, meanZ = 0;
         for (Sample s : samples) {
-            totalSpeedX += Math.abs(s.gx);
-            totalSpeedY += Math.abs(s.gy);
-            totalSpeedZ += Math.abs(s.gz);
+            meanX += s.gx;
+            meanY += s.gy;
+            meanZ += s.gz;
         }
+        int n = samples.size();
+        meanX /= n; meanY /= n; meanZ /= n;
+
+        float varX = 0, varY = 0, varZ = 0;
+        for (Sample s : samples) {
+            float dx = s.gx - meanX;
+            float dy = s.gy - meanY;
+            float dz = s.gz - meanZ;
+            varX += dx * dx;
+            varY += dy * dy;
+            varZ += dz * dz;
+        }
+        varX /= n; varY /= n; varZ /= n;
 
         int dominantAxis = 0;
-        float maxSpeed = totalSpeedX;
-        if (totalSpeedY > maxSpeed) {
-            dominantAxis = 1;
-            maxSpeed = totalSpeedY;
-        }
-        if (totalSpeedZ > maxSpeed) {
-            dominantAxis = 2;
-            maxSpeed = totalSpeedZ;
-        }
+        float maxVar = varX;
+        if (varY > maxVar) { dominantAxis = 1; maxVar = varY; }
+        if (varZ > maxVar) { dominantAxis = 2; maxVar = varZ; }
 
-        // Check minimum speed requirement
-        if (maxSpeed < minAngularSpeed * samples.size()) return RESULT_NONE;
+        // Peak angular speed check on dominant axis
+        float peakSpeed = 0f;
+        for (Sample s : samples) {
+            float v = dominantAxis == 0 ? Math.abs(s.gx)
+                    : (dominantAxis == 1 ? Math.abs(s.gy) : Math.abs(s.gz));
+            if (v > peakSpeed) peakSpeed = v;
+        }
+        if (peakSpeed < minAngularSpeed) return RESULT_NONE;
 
-        // Simplified integration - just integrate all samples
+        // Trapezoidal integration on dominant axis
         float integratedAngleRad = 0;
         for (int i = 1; i < samples.size(); i++) {
             float vCur = dominantAxis == 0 ? samples.get(i).gx
@@ -153,7 +163,7 @@ public class WristRotationDetector {
             return RESULT_NONE;
         }
 
-        float effectiveThreshold = getEffectiveThreshold();
+        float effectiveThreshold = angleThresholdDegrees; // Use user-set threshold directly
 
         if (leftHand) angleDegrees = -angleDegrees;
         lastAngleDegrees = angleDegrees;
@@ -174,36 +184,35 @@ public class WristRotationDetector {
 
     public float getLastAngleDegrees() { return lastAngleDegrees; }
 
-    public float getEffectiveThreshold() {
-        // Much more sensitive threshold for better real-world detection
-        float t = Math.min(angleThresholdDegrees * 0.7f, 35f);
-        if (t < 12f) t = 12f;
-        return t;
-    }
-
     /** Current accumulated angle of the live window (for on-device diagnostics). */
     public float getLiveAngleDegrees() {
         if (samples.size() < 2) return 0;
 
-        // Simplified live angle calculation matching the main process logic
-        float totalSpeedX = 0;
-        float totalSpeedY = 0;
-        float totalSpeedZ = 0;
+        // Variance-based dominant axis selection matching the main process logic
+        float meanX = 0, meanY = 0, meanZ = 0;
         for (Sample s : samples) {
-            totalSpeedX += Math.abs(s.gx);
-            totalSpeedY += Math.abs(s.gy);
-            totalSpeedZ += Math.abs(s.gz);
+            meanX += s.gx;
+            meanY += s.gy;
+            meanZ += s.gz;
         }
+        int n = samples.size();
+        meanX /= n; meanY /= n; meanZ /= n;
+
+        float varX = 0, varY = 0, varZ = 0;
+        for (Sample s : samples) {
+            float dx = s.gx - meanX;
+            float dy = s.gy - meanY;
+            float dz = s.gz - meanZ;
+            varX += dx * dx;
+            varY += dy * dy;
+            varZ += dz * dz;
+        }
+        varX /= n; varY /= n; varZ /= n;
 
         int dominantAxis = 0;
-        float maxSpeed = totalSpeedX;
-        if (totalSpeedY > maxSpeed) {
-            dominantAxis = 1;
-            maxSpeed = totalSpeedY;
-        }
-        if (totalSpeedZ > maxSpeed) {
-            dominantAxis = 2;
-        }
+        float maxVar = varX;
+        if (varY > maxVar) { dominantAxis = 1; maxVar = varY; }
+        if (varZ > maxVar) { dominantAxis = 2; maxVar = varZ; }
 
         float integ = 0;
         for (int i = 1; i < samples.size(); i++) {

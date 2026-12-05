@@ -75,11 +75,29 @@ public class GestureForegroundService extends Service implements SensorEventList
         if (mSensorManager != null) {
             mGyroscope = mSensorManager.getDefaultSensor(Sensor.TYPE_GYROSCOPE);
             mAccelerometer = mSensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER);
+            logSensorAvailability();
         }
         mAudioManager = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
         mMediaSessionManager = (MediaSessionManager) getSystemService(Context.MEDIA_SESSION_SERVICE);
 
         createNotificationChannel();
+    }
+
+    private void logSensorAvailability() {
+        if (mGyroscope != null) {
+            Log.i(TAG, "FGS Gyroscope: " + mGyroscope.getName() + ", vendor: " + mGyroscope.getVendor());
+            writeDiag("FGS Gyro OK: " + mGyroscope.getName());
+        } else {
+            Log.e(TAG, "FGS Gyroscope NOT AVAILABLE");
+            writeDiag("FGS Gyro: NOT AVAILABLE");
+        }
+        if (mAccelerometer != null) {
+            Log.i(TAG, "FGS Accelerometer: " + mAccelerometer.getName() + ", vendor: " + mAccelerometer.getVendor());
+            writeDiag("FGS Accel OK: " + mAccelerometer.getName());
+        } else {
+            Log.e(TAG, "FGS Accelerometer NOT AVAILABLE");
+            writeDiag("FGS Accel: NOT AVAILABLE");
+        }
     }
 
     @Override
@@ -109,15 +127,14 @@ public class GestureForegroundService extends Service implements SensorEventList
                 Log.e(TAG, "Required motion sensors are unavailable");
                 return;
             }
-            if (mGyroscope != null) {
-                mSensorManager.registerListener(this, mGyroscope, SensorManager.SENSOR_DELAY_GAME);
-            }
-            if (mAccelerometer != null) {
-                mSensorManager.registerListener(this, mAccelerometer, SensorManager.SENSOR_DELAY_GAME);
-            }
-            Log.i(TAG, "Сенсоры зарегистрированы (фон)");
+            boolean gyroOk = mSensorManager.registerListener(this, mGyroscope, SensorManager.SENSOR_DELAY_GAME);
+            boolean accelOk = mSensorManager.registerListener(this, mAccelerometer, SensorManager.SENSOR_DELAY_GAME);
+            Log.i(TAG, "Sensor registration result (FGS): gyro=" + gyroOk + ", accel=" + accelOk +
+                    ", gyroName=" + mGyroscope.getName() + ", accelName=" + mAccelerometer.getName());
+            writeDiag("FGS reg: gyro=" + gyroOk + " accel=" + accelOk);
         } catch (Throwable t) {
             Log.w(TAG, "Sensor registration failed", t);
+            writeDiag("FGS reg failed: " + t.getClass().getSimpleName());
         }
     }
 
@@ -143,9 +160,7 @@ public class GestureForegroundService extends Service implements SensorEventList
             mLastAz = event.values[2];
         }
         if (event.sensor.getType() != Sensor.TYPE_ACCELEROMETER) return;
-        long eventMs = event.timestamp > 0L
-                ? event.timestamp / 1_000_000L
-                : System.currentTimeMillis();
+        long eventMs = event.timestamp / 1_000_000L; // nanoseconds since boot -> milliseconds
         processSensors(eventMs, mLastGx, mLastGy, mLastGz,
                 mLastAx, mLastAy, mLastAz);
     }
@@ -340,7 +355,8 @@ public class GestureForegroundService extends Service implements SensorEventList
         try {
             Vibrator v = getVibrator();
             if (v != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                v.vibrate(VibrationEffect.createOneShot(80, VibrationEffect.DEFAULT_AMPLITUDE));
+                // Match MainActivity double-pulse pattern
+                v.vibrate(VibrationEffect.createWaveform(new long[]{0, 40, 50, 60}, new int[]{0, 200, 0, 255}, -1));
             }
         } catch (Throwable ignored) {}
     }
