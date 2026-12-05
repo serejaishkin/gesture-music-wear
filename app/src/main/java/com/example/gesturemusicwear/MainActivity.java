@@ -2087,65 +2087,12 @@ public class MainActivity extends Activity implements SensorEventListener {
     }
 
     /**
-     * Sends a media key to the currently active media session.
-     * - NEXT/PREVIOUS: prefer MediaController.skipToNext/Previous (reliable on Wear OS).
-     * - PLAY/PAUSE: prefer AudioManager.dispatchMediaKeyEvent (system toggle, knows real state).
+     * Sends a media key via AudioManager.dispatchMediaKeyEvent.
+     * This routes through the system media button receiver which correctly
+     * forwards to the active Bluetooth device (phone) media session.
+     * Using MediaController directly targets the watch's local session instead.
      */
     private void sendMediaKey(final int keycode) {
-        boolean isToggle = keycode == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE
-                        || keycode == KeyEvent.KEYCODE_MEDIA_PLAY
-                        || keycode == KeyEvent.KEYCODE_MEDIA_PAUSE;
-
-        if (!isToggle && mMediaSessionManager != null) {
-            try {
-                List<MediaController> controllers = mMediaSessionManager.getActiveSessions(null);
-                if (controllers != null && !controllers.isEmpty()) {
-                    MediaController controller = controllers.get(0);
-                    if (controller != null) {
-                        MediaController.TransportControls tc = controller.getTransportControls();
-                        if (tc != null) {
-                            // Check if the action is supported by the media session
-                            android.media.session.PlaybackState state = controller.getPlaybackState();
-                            if (state != null) {
-                                long actions = state.getActions();
-                                if (keycode == KeyEvent.KEYCODE_MEDIA_NEXT) {
-                                    if ((actions & android.media.session.PlaybackState.ACTION_SKIP_TO_NEXT) != 0) {
-                                        tc.skipToNext();
-                                        Log.i(TAG, "MediaController.skipToNext() called");
-                                        return;
-                                    } else {
-                                        Log.w(TAG, "SKIP_TO_NEXT not supported by media session");
-                                    }
-                                } else if (keycode == KeyEvent.KEYCODE_MEDIA_PREVIOUS) {
-                                    if ((actions & android.media.session.PlaybackState.ACTION_SKIP_TO_PREVIOUS) != 0) {
-                                        tc.skipToPrevious();
-                                        Log.i(TAG, "MediaController.skipToPrevious() called");
-                                        return;
-                                    } else {
-                                        Log.w(TAG, "SKIP_TO_PREVIOUS not supported by media session");
-                                    }
-                                }
-                            } else {
-                                // Fallback if state is null
-                                if (keycode == KeyEvent.KEYCODE_MEDIA_NEXT) {
-                                    tc.skipToNext();
-                                    Log.i(TAG, "MediaController.skipToNext() called (no state check)");
-                                    return;
-                                } else if (keycode == KeyEvent.KEYCODE_MEDIA_PREVIOUS) {
-                                    tc.skipToPrevious();
-                                    Log.i(TAG, "MediaController.skipToPrevious() called (no state check)");
-                                    return;
-                                }
-                            }
-                        }
-                    }
-                }
-            } catch (Throwable t) {
-                Log.w(TAG, "MediaController error, falling back to AudioManager", t);
-            }
-        }
-
-        // Fallback to AudioManager dispatch
         if (mAudioManager != null) {
             try {
                 dispatchKey(mAudioManager, keycode);
@@ -2153,6 +2100,7 @@ public class MainActivity extends Activity implements SensorEventListener {
                 writeDiag("key=" + keycode + " dispatched, musicActive=" + mAudioManager.isMusicActive());
             } catch (Throwable t) {
                 writeDiag("dispatch failed: " + t);
+                Log.e(TAG, "AudioManager dispatch failed", t);
             }
         }
     }
