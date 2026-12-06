@@ -17,9 +17,9 @@ import android.media.session.MediaController;
 import android.media.session.MediaSessionManager;
 import android.os.Build;
 import android.os.Bundle;
-import android.os.SystemClock;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.os.VibrationEffect;
 import android.os.Vibrator;
 import android.os.VibratorManager;
@@ -55,21 +55,12 @@ public class MainActivity extends Activity implements SensorEventListener {
     private Sensor mAccelerometer;
     private boolean mSensorsActive = true;
 
-    // Gesture detection thresholds
+    // Settings
     private boolean mIsLeftHand = true;
-    private float mAngleThreshold = 35f;      // degrees (reduced from 45f for better sensitivity)
-    private float mPinchThreshold = 2.2f;     // g
-    private float mClenchThreshold = 2.2f;    // g (reduced from 3.0f for better detection)
+    private float mWristAngleThreshold = 35f;      // degrees
+    private float mPinchThreshold = 2.2f;          // g-force
     private boolean mHapticsEnabled = true;
-    private boolean mAdvancedMode = false;    // Advanced mode with more sensitive detection
-    private boolean mDebugMode = false;       // Debug mode for detailed logging
-
-    // False trigger protection via Fist Activation (Взведение / Активация жестом кулака)
-    private boolean mIsArmed = false;
-    private long mArmedUntilTime = 0L;
-    private static final long ARM_GUARD_WINDOW_MS = 12000L; // 12 seconds active window
-    private boolean mFistGuardEnabled = false; // Protects from false positives
-    private Button mSettingsFistGuardBtn;
+    private boolean mDebugMode = false;
 
     // Sensor processing state
     private float mLastGx = 0f, mLastGy = 0f, mLastGz = 0f;
@@ -79,30 +70,20 @@ public class MainActivity extends Activity implements SensorEventListener {
     private boolean mSensorRegistrationOk = false;
     private static final long GESTURE_COOLDOWN_MS = 650L;
     private static final long CROSS_GESTURE_DEBOUNCE_MS = 300L;
-    private long mLastGuardNotifyTime = 0L;
-
-    // Permission request
-    private static final int PERMISSION_REQUEST_CODE = 42;
-    private static final String[] REQUIRED_PERMISSIONS = new String[]{
-            android.Manifest.permission.HIGH_SAMPLING_RATE_SENSORS,
-            android.Manifest.permission.POST_NOTIFICATIONS,
-            android.Manifest.permission.BLUETOOTH_CONNECT
-    };
 
     // Gesture detectors
     private WristRotationDetector mWristDetector;
-    private DoublePinchDetector mPinchDetector;
-    private FistClenchDetector mFistDetector;
+    private PinchDetector mPinchDetector;
 
-    // Audio manager for real media control
+    // Audio manager for media control
     private AudioManager mAudioManager;
     private MediaSessionManager mMediaSessionManager;
     private boolean mIsPlaying = false;
 
-    // UI state: 5 screens
-    // 0: Tile, 1: Player, 2: Settings, 3: Training, 4: Diagnostics
+    // UI state: 4 screens
+    // 0: Tile, 1: Player, 2: Settings, 3: Diagnostics
     private int mCurrentScreen = 0;
-    private static final int NUM_SCREENS = 5;
+    private static final int NUM_SCREENS = 4;
 
     // Root views
     private FrameLayout mRootLayout;
@@ -125,55 +106,13 @@ public class MainActivity extends Activity implements SensorEventListener {
 
     // Screen 2: Settings views
     private Button mSettingsHandBtn;
-    private TextView mSettingsAngleText;
+    private TextView mSettingsWristAngleText;
     private TextView mSettingsPinchText;
-    private TextView mSettingsClenchText;
     private Button mSettingsHapticBtn;
     private ScrollView mSettingsScrollView;
     private ScrollView mTileScrollView;
 
-    // Screen 3: Gesture Training & Calibration views
-    private static final int TRAINING_NONE = 0;
-    private static final int TRAINING_OUTWARD = 1;
-    private static final int TRAINING_INWARD = 2;
-    private static final int TRAINING_PINCH = 3;
-    private static final int TRAINING_FIST = 4;
-
-    private int mActiveTrainingGesture = TRAINING_NONE;
-    private int mTrainingRepsCompleted = 0;
-    private static final int TRAINING_TARGET_REPS = 5;
-    private float mTrainingAccumulatedSum = 0f;
-    private boolean mTrainingFinished = false;
-    private long mLastAutoConfirmTime = 0;
-    private static final long AUTO_CONFIRM_COOLDOWN_MS = 800; // Time between auto-confirmations
-
-    // Training confirm buffer (manual confirmation, avoids noise)
-    private static final int TRAINING_BUFFER_SIZE = 24;
-    private float[] mTrainingBufferValue = new float[TRAINING_BUFFER_SIZE];
-    private long[] mTrainingBufferTime = new long[TRAINING_BUFFER_SIZE];
-    private boolean[] mTrainingBufferValidDir = new boolean[TRAINING_BUFFER_SIZE];
-    private int mTrainingBufferCount = 0;
-    private int mTrainingBufferHead = 0;
-    private Button mTrainingConfirmBtn;
-
-    private ScrollView mTrainingScrollView;
-    private LinearLayout mTrainingMenuLayout;
-    private LinearLayout mTrainingActiveLayout;
-    private TextView mTrainingGestureTitle;
-    private TextView mTrainingInstructionText;
-    private TextView mTrainingRepsCounter;
-    private ProgressBar mTrainingProgressBar;
-    private TextView mTrainingLiveFeedbackText;
-    private TextView mTrainingSuccessBanner;
-    private Button mTrainingRestartBtn;
-    private Button mTrainingBackBtn;
-
-    private TextView mSensorsGyroText;
-    private TextView mSensorsAccelText;
-    private ProgressBar mSensorsIntensityBar;
-    private TextView mSensorsTriggerAlert;
-
-    // Screen 4: Diagnostics & Logging views
+    // Screen 3: Diagnostics views
     private ScrollView mDiagnosticsScrollView;
     private TextView mDiagnosticsLogText;
     private Button mDiagnosticsClearBtn;
@@ -184,8 +123,6 @@ public class MainActivity extends Activity implements SensorEventListener {
     private int mGestureStatsNext = 0;
     private int mGestureStatsPrevious = 0;
     private int mGestureStatsPlayPause = 0;
-    private int mGestureStatsFist = 0;
-    private int mGestureStatsFailed = 0;
 
     // Rotary Bezel accumulation
     private float mRotaryAccumulator = 0f;
@@ -195,12 +132,19 @@ public class MainActivity extends Activity implements SensorEventListener {
     private final SimpleDateFormat mTimeFormat = new SimpleDateFormat("HH:mm", Locale.getDefault());
     private GestureDetector mGestureDetector;
 
+    // Permission request
+    private static final int PERMISSION_REQUEST_CODE = 42;
+    private static final String[] REQUIRED_PERMISSIONS = new String[]{
+            android.Manifest.permission.HIGH_SAMPLING_RATE_SENSORS,
+            android.Manifest.permission.POST_NOTIFICATIONS,
+            android.Manifest.permission.BLUETOOTH_CONNECT
+    };
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
 
         try {
-            // Keep AMOLED screen awake while app is open
             getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
 
             requestRuntimePermissions();
@@ -236,7 +180,7 @@ public class MainActivity extends Activity implements SensorEventListener {
 
     private void requestRuntimePermissions() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
-            return; // Permissions are granted at install time on older versions
+            return;
         }
         ArrayList<String> toRequest = new ArrayList<>();
         for (String perm : REQUIRED_PERMISSIONS) {
@@ -259,31 +203,9 @@ public class MainActivity extends Activity implements SensorEventListener {
                 addDiagnosticLog("Permission " + permissions[i] + ": " +
                         (grantResults[i] == PackageManager.PERMISSION_GRANTED ? "GRANTED" : "DENIED"));
             }
-            // Re-register sensors if HIGH_SAMPLING_RATE_SENSORS was granted
             if (mSensorsActive) {
                 registerSensors();
             }
-        }
-    }
-
-    private void logSensorAvailability() {
-        if (mGyroscope != null) {
-            Log.i(TAG, "Gyroscope: " + mGyroscope.getName() + ", vendor: " + mGyroscope.getVendor() +
-                    ", maxRange: " + mGyroscope.getMaximumRange() + ", resolution: " + mGyroscope.getResolution() +
-                    ", minDelay: " + mGyroscope.getMinDelay());
-            addDiagnosticLog("Gyro OK: " + mGyroscope.getName());
-        } else {
-            Log.e(TAG, "Gyroscope NOT AVAILABLE");
-            addDiagnosticLog("Gyro: NOT AVAILABLE");
-        }
-        if (mAccelerometer != null) {
-            Log.i(TAG, "Accelerometer: " + mAccelerometer.getName() + ", vendor: " + mAccelerometer.getVendor() +
-                    ", maxRange: " + mAccelerometer.getMaximumRange() + ", resolution: " + mAccelerometer.getResolution() +
-                    ", minDelay: " + mAccelerometer.getMinDelay());
-            addDiagnosticLog("Accel OK: " + mAccelerometer.getName());
-        } else {
-            Log.e(TAG, "Accelerometer NOT AVAILABLE");
-            addDiagnosticLog("Accel: NOT AVAILABLE");
         }
     }
 
@@ -292,32 +214,19 @@ public class MainActivity extends Activity implements SensorEventListener {
             SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
             mSensorsActive = prefs.getBoolean("active", true);
             mIsLeftHand = prefs.getBoolean("left_hand", true);
-            mAngleThreshold = prefs.getFloat("angle_thresh", 35f); // Reduced default from 45f to 35f for better sensitivity
+            mWristAngleThreshold = prefs.getFloat("wrist_angle_thresh", 35f);
             mPinchThreshold = prefs.getFloat("pinch_thresh", 2.2f);
-            mClenchThreshold = prefs.getFloat("clench_thresh", 2.2f); // reduced from 3.0f
             mHapticsEnabled = prefs.getBoolean("haptics", true);
-            mFistGuardEnabled = prefs.getBoolean("fist_guard", false);
-            if (!prefs.getBoolean("guard_migrated_v2", false)) {
-                // Media gestures must work out of the box; fist arming is opt-in now.
-                mFistGuardEnabled = false;
-                prefs.edit().putBoolean("fist_guard", false)
-                        .putBoolean("guard_migrated_v2", true).apply();
-            }
-            mAdvancedMode = prefs.getBoolean("advanced_mode", false);
             mDebugMode = prefs.getBoolean("debug_mode", false);
 
-            // Load diagnostics log
             String savedLog = prefs.getString("diagnostics_log", "");
             if (!savedLog.isEmpty()) {
                 mDiagnosticsLog = new StringBuilder(savedLog);
             }
 
-            // Load statistics
             mGestureStatsNext = prefs.getInt("stats_next", 0);
             mGestureStatsPrevious = prefs.getInt("stats_previous", 0);
             mGestureStatsPlayPause = prefs.getInt("stats_playpause", 0);
-            mGestureStatsFist = prefs.getInt("stats_fist", 0);
-            mGestureStatsFailed = prefs.getInt("stats_failed", 0);
         } catch (Throwable ignored) {}
     }
 
@@ -326,20 +235,14 @@ public class MainActivity extends Activity implements SensorEventListener {
             SharedPreferences.Editor editor = getSharedPreferences(PREFS_NAME, MODE_PRIVATE).edit();
             editor.putBoolean("active", mSensorsActive);
             editor.putBoolean("left_hand", mIsLeftHand);
-            editor.putFloat("angle_thresh", mAngleThreshold);
+            editor.putFloat("wrist_angle_thresh", mWristAngleThreshold);
             editor.putFloat("pinch_thresh", mPinchThreshold);
-            editor.putFloat("clench_thresh", mClenchThreshold);
             editor.putBoolean("haptics", mHapticsEnabled);
-            editor.putBoolean("fist_guard", mFistGuardEnabled);
-            editor.putBoolean("advanced_mode", mAdvancedMode);
             editor.putBoolean("debug_mode", mDebugMode);
 
-            // Save statistics
             editor.putInt("stats_next", mGestureStatsNext);
             editor.putInt("stats_previous", mGestureStatsPrevious);
             editor.putInt("stats_playpause", mGestureStatsPlayPause);
-            editor.putInt("stats_fist", mGestureStatsFist);
-            editor.putInt("stats_failed", mGestureStatsFailed);
 
             editor.apply();
         } catch (Throwable ignored) {}
@@ -347,25 +250,36 @@ public class MainActivity extends Activity implements SensorEventListener {
 
     private void initDetectors() {
         mWristDetector = new WristRotationDetector(
-            mAngleThreshold, 0.8f, 100, 1000, GESTURE_COOLDOWN_MS, // Reduced minAngularSpeed from 1.2f to 0.8f, adjusted duration
-            800, 0.25f, 200, 35.0f, mIsLeftHand // Reduced idleThreshold from 0.35f to 0.25f, increased idleTimeout
+            mWristAngleThreshold, 0.8f, 100, 1000, GESTURE_COOLDOWN_MS,
+            800, 0.25f, 200, 35.0f, mIsLeftHand
         );
-        mPinchDetector = new DoublePinchDetector(
-            mPinchThreshold, -(mPinchThreshold * 0.6f),
-            4.0f, 900, GESTURE_COOLDOWN_MS, 2.5f
-        );
-        mFistDetector = new FistClenchDetector(
-            mClenchThreshold, 1200, 2.2f // increased maxGyroMagnitude from 1.8f to 2.2f
+        mPinchDetector = new PinchDetector(
+            mPinchThreshold, GESTURE_COOLDOWN_MS
         );
     }
 
     private void updateDetectors() {
         if (mWristDetector != null)
-            mWristDetector.updateSettings(mAngleThreshold, GESTURE_COOLDOWN_MS, mIsLeftHand, 100, 1000); // Updated duration parameters
+            mWristDetector.updateSettings(mWristAngleThreshold, GESTURE_COOLDOWN_MS, mIsLeftHand, 100, 1000);
         if (mPinchDetector != null)
             mPinchDetector.updateSettings(mPinchThreshold, GESTURE_COOLDOWN_MS);
-        if (mFistDetector != null)
-            mFistDetector.updateSettings(mClenchThreshold, 1200); // Keep improved cooldown
+    }
+
+    private void logSensorAvailability() {
+        if (mGyroscope != null) {
+            Log.i(TAG, "Gyroscope: " + mGyroscope.getName() + ", vendor: " + mGyroscope.getVendor());
+            addDiagnosticLog("Gyro OK: " + mGyroscope.getName());
+        } else {
+            Log.e(TAG, "Gyroscope NOT AVAILABLE");
+            addDiagnosticLog("Gyro: NOT AVAILABLE");
+        }
+        if (mAccelerometer != null) {
+            Log.i(TAG, "Accelerometer: " + mAccelerometer.getName() + ", vendor: " + mAccelerometer.getVendor());
+            addDiagnosticLog("Accel OK: " + mAccelerometer.getName());
+        } else {
+            Log.e(TAG, "Accelerometer NOT AVAILABLE");
+            addDiagnosticLog("Accel: NOT AVAILABLE");
+        }
     }
 
     // ==========================================
@@ -373,21 +287,18 @@ public class MainActivity extends Activity implements SensorEventListener {
     // ==========================================
     private void buildNativeWearUI() {
         mRootLayout = new FrameLayout(this);
-        mRootLayout.setBackgroundColor(0xFF000000); // Pure AMOLED Black
+        mRootLayout.setBackgroundColor(0xFF000000);
         mRootLayout.setFocusable(true);
         mRootLayout.setFocusableInTouchMode(true);
 
-        // Screen container (fills 100% of round screen)
         mScreenContainer = new FrameLayout(this);
         mRootLayout.addView(mScreenContainer, new FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
-        // Create 5 distinct native screens
         mScreens[0] = createTileScreen();
         mScreens[1] = createPlayerScreen();
         mScreens[2] = createSettingsScreen();
-        mScreens[3] = createTrainingScreen();
-        mScreens[4] = createDiagnosticsScreen();
+        mScreens[3] = createDiagnosticsScreen();
 
         for (int i = 0; i < NUM_SCREENS; i++) {
             mScreenContainer.addView(mScreens[i], new FrameLayout.LayoutParams(
@@ -395,20 +306,19 @@ public class MainActivity extends Activity implements SensorEventListener {
             mScreens[i].setVisibility(i == mCurrentScreen ? View.VISIBLE : View.GONE);
         }
 
-        // Top Header: Digital Clock + EXACTLY 4 VISUAL ROUND DOTS
+        // Top Header: Digital Clock + 4 VISUAL ROUND DOTS
         LinearLayout topHeader = new LinearLayout(this);
         topHeader.setOrientation(LinearLayout.VERTICAL);
         topHeader.setGravity(Gravity.CENTER_HORIZONTAL);
         topHeader.setPadding(0, dp(12), 0, 0);
 
         mTimeHeaderView = new TextView(this);
-        mTimeHeaderView.setTextColor(0xFF94A3B8); // Slate 400
+        mTimeHeaderView.setTextColor(0xFF94A3B8);
         mTimeHeaderView.setTextSize(11);
         mTimeHeaderView.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         mTimeHeaderView.setText(mTimeFormat.format(new Date()));
         topHeader.addView(mTimeHeaderView);
 
-        // 4 Physical circular Dot Views (not Unicode characters)
         LinearLayout dotsRow = new LinearLayout(this);
         dotsRow.setOrientation(LinearLayout.HORIZONTAL);
         dotsRow.setGravity(Gravity.CENTER);
@@ -420,12 +330,9 @@ public class MainActivity extends Activity implements SensorEventListener {
             LinearLayout.LayoutParams dotP = new LinearLayout.LayoutParams(dp(6), dp(6));
             dotP.setMargins(dp(3), 0, dp(3), 0);
             mDotViews[i].setLayoutParams(dotP);
-            mDotViews[i].setOnClickListener(new View.OnClickListener() {
-                @Override
-                public void onClick(View v) {
-                    switchToScreen(screenIdx);
-                    vibrateFeedback(20);
-                }
+            mDotViews[i].setOnClickListener(v -> {
+                switchToScreen(screenIdx);
+                vibrateFeedback(20);
             });
             dotsRow.addView(mDotViews[i]);
         }
@@ -446,13 +353,11 @@ public class MainActivity extends Activity implements SensorEventListener {
             if (mDotViews[i] == null) continue;
             LinearLayout.LayoutParams p = (LinearLayout.LayoutParams) mDotViews[i].getLayoutParams();
             if (i == mCurrentScreen) {
-                // Active dot: elongated cyan pill
                 p.width = dp(14);
                 p.height = dp(6);
                 mDotViews[i].setLayoutParams(p);
                 mDotViews[i].setBackground(createPillDrawable(0xFF06B6D4, 0xFF22D3EE, dp(3)));
             } else {
-                // Inactive dot: small muted circular dot
                 p.width = dp(6);
                 p.height = dp(6);
                 mDotViews[i].setLayoutParams(p);
@@ -462,7 +367,7 @@ public class MainActivity extends Activity implements SensorEventListener {
     }
 
     // --------------------------------------------------
-    // SCREEN 0: QUICK TILE (Главный экран / Плитка)
+    // SCREEN 0: QUICK TILE
     // --------------------------------------------------
     private View createTileScreen() {
         mTileScrollView = new ScrollView(this);
@@ -474,7 +379,6 @@ public class MainActivity extends Activity implements SensorEventListener {
         layout.setGravity(Gravity.CENTER_HORIZONTAL);
         layout.setPadding(dp(20), dp(44), dp(20), dp(36));
 
-        // Big Toggle Button: compact 124dp x 44dp to fit perfectly in circle
         mTilePowerButton = new Button(this);
         mTilePowerButton.setTextSize(13);
         mTilePowerButton.setTypeface(Typeface.DEFAULT_BOLD);
@@ -482,20 +386,17 @@ public class MainActivity extends Activity implements SensorEventListener {
 
         LinearLayout.LayoutParams btnParams = new LinearLayout.LayoutParams(dp(126), dp(44));
         btnParams.setMargins(0, dp(4), 0, dp(4));
-        mTilePowerButton.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                mSensorsActive = !mSensorsActive;
-                savePreferences();
-                updateTileButtonAppearance();
-                vibrateFeedback(45);
-                if (mSensorsActive) {
-                    registerSensors();
-                    mTileLastGestureText.setText(mFistGuardEnabled ? "✊ Активация: сожмите кулак" : "👂 Постоянное слушание");
-                } else {
-                    unregisterSensors();
-                    mTileLastGestureText.setText("Жесты отключены");
-                }
+        mTilePowerButton.setOnClickListener(v -> {
+            mSensorsActive = !mSensorsActive;
+            savePreferences();
+            updateTileButtonAppearance();
+            vibrateFeedback(45);
+            if (mSensorsActive) {
+                registerSensors();
+                mTileLastGestureText.setText("Жесты включены");
+            } else {
+                unregisterSensors();
+                mTileLastGestureText.setText("Жесты отключены");
             }
         });
         layout.addView(mTilePowerButton, btnParams);
@@ -507,7 +408,6 @@ public class MainActivity extends Activity implements SensorEventListener {
         mTileStatusSubtext.setGravity(Gravity.CENTER);
         layout.addView(mTileStatusSubtext);
 
-        // Hand Switch Button: compact 124dp x 30dp
         mTileHandButton = new Button(this);
         updateHandButtonText(mTileHandButton);
         mTileHandButton.setTextSize(11);
@@ -515,72 +415,33 @@ public class MainActivity extends Activity implements SensorEventListener {
         mTileHandButton.setTextColor(0xFFE2E8F0);
         LinearLayout.LayoutParams handParams = new LinearLayout.LayoutParams(dp(126), dp(30));
         handParams.setMargins(0, dp(6), 0, dp(4));
-        mTileHandButton.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                mIsLeftHand = !mIsLeftHand;
-                savePreferences();
-                updateDetectors();
-                updateHandButtonText(mTileHandButton);
-                if (mSettingsHandBtn != null) updateHandButtonText(mSettingsHandBtn);
-                vibrateFeedback(30);
-            }
+        mTileHandButton.setOnClickListener(v -> {
+            mIsLeftHand = !mIsLeftHand;
+            savePreferences();
+            updateDetectors();
+            updateHandButtonText(mTileHandButton);
+            if (mSettingsHandBtn != null) updateHandButtonText(mSettingsHandBtn);
+            vibrateFeedback(30);
         });
         layout.addView(mTileHandButton, handParams);
 
-        // Last Detected Gesture status badge
         mTileLastGestureText = new TextView(this);
-        mTileLastGestureText.setTextColor(0xFF22D3EE); // Cyan 400
+        mTileLastGestureText.setTextColor(0xFF22D3EE);
         mTileLastGestureText.setTextSize(10);
         mTileLastGestureText.setGravity(Gravity.CENTER);
         mTileLastGestureText.setText(mSensorsActive ? "Ожидание жеста..." : "Жесты отключены");
         layout.addView(mTileLastGestureText);
 
-        // Direct Quick Button to Training & Calibration
-        Button tileTrainingBtn = new Button(this);
-        tileTrainingBtn.setText("🎓 Обучение жестов");
-        tileTrainingBtn.setTextSize(10);
-        tileTrainingBtn.setBackground(createPillDrawable(0xFF083344, 0xFF0E7490, dp(12)));
-        tileTrainingBtn.setTextColor(0xFF22D3EE);
-        LinearLayout.LayoutParams trainParams = new LinearLayout.LayoutParams(dp(130), dp(28));
-        trainParams.setMargins(0, dp(3), 0, dp(3));
-        tileTrainingBtn.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                switchToScreen(3);
-                vibrateFeedback(30);
-            }
-        });
-        layout.addView(tileTrainingBtn, trainParams);
-
-        // Bottom quick navigation bar: 4 compact circular icon buttons (32dp x 32dp)
-        // Perfectly fits within the 180dp bottom width arc of circular screen!
+        // Navigation bar
         LinearLayout navBar = new LinearLayout(this);
         navBar.setOrientation(LinearLayout.HORIZONTAL);
         navBar.setGravity(Gravity.CENTER);
         navBar.setPadding(0, dp(4), 0, 0);
 
-        Button toPlayerBtn = createCircleNavButton("🎵", new View.OnClickListener() {
-            @Override
-            public void onClick(View v) { switchToScreen(1); }
-        });
-        Button toTrainingBtn = createCircleNavButton("🎓", new View.OnClickListener() {
-            @Override
-            public void onClick(View v) { switchToScreen(3); }
-        });
-        Button toSettingsBtn = createCircleNavButton("⚙️", new View.OnClickListener() {
-            @Override
-            public void onClick(View v) { switchToScreen(2); }
-        });
-        Button toDiagnosticsBtn = createCircleNavButton("📊", new View.OnClickListener() {
-            @Override
-            public void onClick(View v) { switchToScreen(4); }
-        });
+        navBar.addView(createCircleNavButton("🎵", v -> switchToScreen(1)));
+        navBar.addView(createCircleNavButton("⚙️", v -> switchToScreen(2)));
+        navBar.addView(createCircleNavButton("📊", v -> switchToScreen(3)));
 
-        navBar.addView(toPlayerBtn);
-        navBar.addView(toTrainingBtn);
-        navBar.addView(toSettingsBtn);
-        navBar.addView(toDiagnosticsBtn);
         layout.addView(navBar);
 
         mTileScrollView.addView(layout);
@@ -619,7 +480,7 @@ public class MainActivity extends Activity implements SensorEventListener {
     }
 
     // --------------------------------------------------
-    // SCREEN 1: MUSIC PLAYER (Управление плеером)
+    // SCREEN 1: MUSIC PLAYER
     // --------------------------------------------------
     private View createPlayerScreen() {
         LinearLayout layout = new LinearLayout(this);
@@ -642,7 +503,6 @@ public class MainActivity extends Activity implements SensorEventListener {
         mPlayerTrackArtist.setGravity(Gravity.CENTER);
         layout.addView(mPlayerTrackArtist);
 
-        // Playback Buttons: Prev | Play/Pause | Next
         LinearLayout controls = new LinearLayout(this);
         controls.setOrientation(LinearLayout.HORIZONTAL);
         controls.setGravity(Gravity.CENTER);
@@ -655,12 +515,7 @@ public class MainActivity extends Activity implements SensorEventListener {
         prevBtn.setBackground(createCircleDrawable(0xFF1E293B, 0xFF334155));
         LinearLayout.LayoutParams pPrev = new LinearLayout.LayoutParams(dp(40), dp(40));
         pPrev.setMargins(0, 0, dp(6), 0);
-        prevBtn.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                dispatchMediaAction(KeyEvent.KEYCODE_MEDIA_PREVIOUS, "Предыдущий трек");
-            }
-        });
+        prevBtn.setOnClickListener(v -> dispatchMediaAction(KeyEvent.KEYCODE_MEDIA_PREVIOUS, "Предыдущий"));
         controls.addView(prevBtn, pPrev);
 
         mPlayerPlayPauseBtn = new Button(this);
@@ -669,13 +524,10 @@ public class MainActivity extends Activity implements SensorEventListener {
         mPlayerPlayPauseBtn.setTextColor(0xFF000000);
         mPlayerPlayPauseBtn.setBackground(createCircleDrawable(0xFF06B6D4, 0xFF22D3EE));
         LinearLayout.LayoutParams pPlay = new LinearLayout.LayoutParams(dp(48), dp(48));
-        mPlayerPlayPauseBtn.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                mIsPlaying = !mIsPlaying;
-                mPlayerPlayPauseBtn.setText(mIsPlaying ? "⏸" : "▶");
-                dispatchMediaAction(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, mIsPlaying ? "Воспроизведение" : "Пауза");
-            }
+        mPlayerPlayPauseBtn.setOnClickListener(v -> {
+            mIsPlaying = !mIsPlaying;
+            mPlayerPlayPauseBtn.setText(mIsPlaying ? "⏸" : "▶");
+            dispatchMediaAction(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, mIsPlaying ? "Воспроизведение" : "Пауза");
         });
         controls.addView(mPlayerPlayPauseBtn, pPlay);
 
@@ -686,17 +538,12 @@ public class MainActivity extends Activity implements SensorEventListener {
         nextBtn.setBackground(createCircleDrawable(0xFF1E293B, 0xFF334155));
         LinearLayout.LayoutParams pNext = new LinearLayout.LayoutParams(dp(40), dp(40));
         pNext.setMargins(dp(6), 0, 0, 0);
-        nextBtn.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                dispatchMediaAction(KeyEvent.KEYCODE_MEDIA_NEXT, "Следующий трек");
-            }
-        });
+        nextBtn.setOnClickListener(v -> dispatchMediaAction(KeyEvent.KEYCODE_MEDIA_NEXT, "Следующий"));
         controls.addView(nextBtn, pNext);
 
         layout.addView(controls);
 
-        // Volume Controls Row
+        // Volume Controls
         LinearLayout volRow = new LinearLayout(this);
         volRow.setOrientation(LinearLayout.HORIZONTAL);
         volRow.setGravity(Gravity.CENTER);
@@ -706,10 +553,7 @@ public class MainActivity extends Activity implements SensorEventListener {
         volDownBtn.setTextSize(10);
         volDownBtn.setTextColor(0xFFE2E8F0);
         volDownBtn.setBackground(createPillDrawable(0xFF1E293B, 0xFF334155, dp(12)));
-        volDownBtn.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) { adjustVolume(-1); }
-        });
+        volDownBtn.setOnClickListener(v -> adjustVolume(-1));
         volRow.addView(volDownBtn, new LinearLayout.LayoutParams(dp(46), dp(26)));
 
         mPlayerVolumeBar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
@@ -724,19 +568,15 @@ public class MainActivity extends Activity implements SensorEventListener {
         volUpBtn.setTextSize(10);
         volUpBtn.setTextColor(0xFFE2E8F0);
         volUpBtn.setBackground(createPillDrawable(0xFF1E293B, 0xFF334155, dp(12)));
-        volUpBtn.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) { adjustVolume(1); }
-        });
+        volUpBtn.setOnClickListener(v -> adjustVolume(1));
         volRow.addView(volUpBtn, new LinearLayout.LayoutParams(dp(46), dp(26)));
 
         layout.addView(volRow);
 
-        // Hint
         TextView hint = new TextView(this);
         hint.setTextColor(0xFF64748B);
         hint.setTextSize(9);
-        hint.setText("Вращение: след/пред | Щипок: пауза");
+        hint.setText("Вращение: след/пред | Щипок 2 пальцами: пауза");
         hint.setGravity(Gravity.CENTER);
         hint.setPadding(0, dp(4), 0, 0);
         layout.addView(hint);
@@ -778,7 +618,7 @@ public class MainActivity extends Activity implements SensorEventListener {
     }
 
     // --------------------------------------------------
-    // SCREEN 2: SETTINGS (Настройки чувствительности)
+    // SCREEN 2: SETTINGS
     // --------------------------------------------------
     private View createSettingsScreen() {
         mSettingsScrollView = new ScrollView(this);
@@ -799,264 +639,83 @@ public class MainActivity extends Activity implements SensorEventListener {
         title.setPadding(0, 0, 0, dp(8));
         layout.addView(title);
 
-        // Hand switch
         mSettingsHandBtn = new Button(this);
         updateHandButtonText(mSettingsHandBtn);
         mSettingsHandBtn.setTextSize(11);
         mSettingsHandBtn.setBackground(createPillDrawable(0xFF1E293B, 0xFF334155, dp(15)));
         mSettingsHandBtn.setTextColor(0xFFE2E8F0);
-        mSettingsHandBtn.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                mIsLeftHand = !mIsLeftHand;
-                savePreferences();
-                updateDetectors();
-                updateHandButtonText(mSettingsHandBtn);
-                if (mTileHandButton != null) updateHandButtonText(mTileHandButton);
-                vibrateFeedback(30);
-            }
+        mSettingsHandBtn.setOnClickListener(v -> {
+            mIsLeftHand = !mIsLeftHand;
+            savePreferences();
+            updateDetectors();
+            updateHandButtonText(mSettingsHandBtn);
+            if (mTileHandButton != null) updateHandButtonText(mTileHandButton);
+            vibrateFeedback(30);
         });
         layout.addView(mSettingsHandBtn, new LinearLayout.LayoutParams(dp(140), dp(32)));
 
-        // Angle Threshold Row
-        layout.addView(createSettingRow("Порог вращения:", mAngleThreshold + "°",
-            new View.OnClickListener() {
-                @Override
-                public void onClick(View v) {
-                    mAngleThreshold = Math.max(15f, mAngleThreshold - 5f); // Reduced min from 20f to 15f
-                    savePreferences();
-                    updateDetectors();
-                    mSettingsAngleText.setText(((int)mAngleThreshold) + "°");
-                    vibrateFeedback(20);
-                }
-            },
-            new View.OnClickListener() {
-                @Override
-                public void onClick(View v) {
-                    mAngleThreshold = Math.min(70f, mAngleThreshold + 5f); // Reduced max from 80f to 70f
-                    savePreferences();
-                    updateDetectors();
-                    mSettingsAngleText.setText(((int)mAngleThreshold) + "°");
-                    vibrateFeedback(20);
-                }
-            },
-            view -> mSettingsAngleText = view
+        layout.addView(createSettingRow("Порог вращения:", mWristAngleThreshold + "°",
+            v -> { mWristAngleThreshold = Math.max(15f, mWristAngleThreshold - 5f); savePreferences(); updateDetectors(); mSettingsWristAngleText.setText(((int)mWristAngleThreshold) + "°"); vibrateFeedback(20); },
+            v -> { mWristAngleThreshold = Math.min(70f, mWristAngleThreshold + 5f); savePreferences(); updateDetectors(); mSettingsWristAngleText.setText(((int)mWristAngleThreshold) + "°"); vibrateFeedback(20); },
+            tv -> mSettingsWristAngleText = tv
         ));
 
-        // Pinch Threshold Row
         layout.addView(createSettingRow("Порог щипка:", String.format(Locale.US, "%.1f g", mPinchThreshold),
-            new View.OnClickListener() {
-                @Override
-                public void onClick(View v) {
-                    mPinchThreshold = Math.max(1.2f, mPinchThreshold - 0.2f);
-                    savePreferences();
-                    updateDetectors();
-                    mSettingsPinchText.setText(String.format(Locale.US, "%.1f g", mPinchThreshold));
-                    vibrateFeedback(20);
-                }
-            },
-            new View.OnClickListener() {
-                @Override
-                public void onClick(View v) {
-                    mPinchThreshold = Math.min(4.0f, mPinchThreshold + 0.2f);
-                    savePreferences();
-                    updateDetectors();
-                    mSettingsPinchText.setText(String.format(Locale.US, "%.1f g", mPinchThreshold));
-                    vibrateFeedback(20);
-                }
-            },
-            view -> mSettingsPinchText = view
+            v -> { mPinchThreshold = Math.max(1.2f, mPinchThreshold - 0.2f); savePreferences(); updateDetectors(); mSettingsPinchText.setText(String.format(Locale.US, "%.1f g", mPinchThreshold)); vibrateFeedback(20); },
+            v -> { mPinchThreshold = Math.min(4.0f, mPinchThreshold + 0.2f); savePreferences(); updateDetectors(); mSettingsPinchText.setText(String.format(Locale.US, "%.1f g", mPinchThreshold)); vibrateFeedback(20); },
+            tv -> mSettingsPinchText = tv
         ));
 
-        // Clench Activation Threshold Row
-        layout.addView(createSettingRow("Активация (кулак):", String.format(Locale.US, "%.1f g", mClenchThreshold),
-            new View.OnClickListener() {
-                @Override
-                public void onClick(View v) {
-                    mClenchThreshold = Math.max(1.5f, mClenchThreshold - 0.2f); // reduced min from 1.8f to 1.5f
-                    savePreferences();
-                    updateDetectors();
-                    mSettingsClenchText.setText(String.format(Locale.US, "%.1f g", mClenchThreshold));
-                    vibrateFeedback(20);
-                }
-            },
-            new View.OnClickListener() {
-                @Override
-                public void onClick(View v) {
-                    mClenchThreshold = Math.min(4.0f, mClenchThreshold + 0.2f); // reduced max from 5.0f to 4.0f
-                    savePreferences();
-                    updateDetectors();
-                    mSettingsClenchText.setText(String.format(Locale.US, "%.1f g", mClenchThreshold));
-                    vibrateFeedback(20);
-                }
-            },
-            view -> mSettingsClenchText = view
-        ));
-
-        // Gesture Listening Mode Toggle (Режим прослушивания жестов)
-        // "Постоянное слушание" — медиа-жесты работают всегда без активации
-        // "Через жест кулака" — сначала сжать кулак, затем 12с медиа-жесты
-        mSettingsFistGuardBtn = new Button(this);
-        updateFistGuardButtonText();
-        mSettingsFistGuardBtn.setTextSize(10);
-        mSettingsFistGuardBtn.setBackground(createPillDrawable(0xFF1E293B, 0xFF334155, dp(15)));
-        mSettingsFistGuardBtn.setTextColor(0xFFE2E8F0);
-        mSettingsFistGuardBtn.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                mFistGuardEnabled = !mFistGuardEnabled;
-                savePreferences();
-                updateFistGuardButtonText();
-                vibrateFeedback(40);
-                if (mTileLastGestureText != null) {
-                    mTileLastGestureText.setText(mFistGuardEnabled ? "✊ Активация: сожмите кулак" : "👂 Постоянное слушание");
-                }
-            }
-        });
-        LinearLayout.LayoutParams guardP = new LinearLayout.LayoutParams(dp(180), dp(32));
-        guardP.setMargins(0, dp(4), 0, dp(2));
-        layout.addView(mSettingsFistGuardBtn, guardP);
-
-        TextView guardHint = new TextView(this);
-        guardHint.setTextColor(0xFF64748B);
-        guardHint.setTextSize(9);
-        guardHint.setGravity(Gravity.CENTER);
-        guardHint.setText("Постоянное слушание — жесты всегда активны.\nЧерез кулак — сначала сжать кулак (12с).");
-        guardHint.setPadding(0, 0, 0, dp(6));
-        layout.addView(guardHint);
-
-        // Haptic feedback toggle
         mSettingsHapticBtn = new Button(this);
         updateHapticButtonText();
         mSettingsHapticBtn.setTextSize(11);
         mSettingsHapticBtn.setBackground(createPillDrawable(0xFF1E293B, 0xFF334155, dp(15)));
         mSettingsHapticBtn.setTextColor(0xFFE2E8F0);
-        mSettingsHapticBtn.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                mHapticsEnabled = !mHapticsEnabled;
-                savePreferences();
-                updateHapticButtonText();
-                vibrateFeedback(50);
-            }
+        mSettingsHapticBtn.setOnClickListener(v -> {
+            mHapticsEnabled = !mHapticsEnabled;
+            savePreferences();
+            updateHapticButtonText();
+            vibrateFeedback(50);
         });
         LinearLayout.LayoutParams hapticP = new LinearLayout.LayoutParams(dp(140), dp(32));
         hapticP.setMargins(0, dp(4), 0, dp(6));
         layout.addView(mSettingsHapticBtn, hapticP);
 
-        // Open Gesture Training & Calibration Button
-        Button openTrainingSettingsBtn = new Button(this);
-        openTrainingSettingsBtn.setText("🎓 Обучение и калибровка");
-        openTrainingSettingsBtn.setTextSize(10);
-        openTrainingSettingsBtn.setTextColor(0xFF22D3EE);
-        openTrainingSettingsBtn.setBackground(createPillDrawable(0xFF083344, 0xFF0E7490, dp(14)));
-        openTrainingSettingsBtn.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                switchToScreen(3);
-                vibrateFeedback(30);
-            }
-        });
-        LinearLayout.LayoutParams trainSetP = new LinearLayout.LayoutParams(dp(156), dp(30));
-        trainSetP.setMargins(0, dp(4), 0, dp(6));
-        layout.addView(openTrainingSettingsBtn, trainSetP);
-
-        // Test Vibration Button
-        Button testVibBtn = new Button(this);
-        testVibBtn.setText("📳 Проверить вибро");
-        testVibBtn.setTextSize(10);
-        testVibBtn.setTextColor(0xFF22D3EE);
-        testVibBtn.setBackground(createPillDrawable(0xFF083344, 0xFF0E7490, dp(14)));
-        testVibBtn.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                vibrateFeedback(80);
-            }
-        });
-        layout.addView(testVibBtn, new LinearLayout.LayoutParams(dp(140), dp(30)));
-
-        // Advanced Mode Toggle
-        Button advancedModeBtn = new Button(this);
-        advancedModeBtn.setText(mAdvancedMode ? "🚀 Продвинутый: ВКЛ" : "🚀 Продвинутый: ВЫКЛ");
-        advancedModeBtn.setTextSize(10);
-        advancedModeBtn.setBackground(createPillDrawable(0xFF1E293B, 0xFF334155, dp(15)));
-        advancedModeBtn.setTextColor(0xFFE2E8F0);
-        advancedModeBtn.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                mAdvancedMode = !mAdvancedMode;
-                savePreferences();
-                advancedModeBtn.setText(mAdvancedMode ? "🚀 Продвинутый: ВКЛ" : "🚀 Продвинутый: ВЫКЛ");
-                updateDetectorsForAdvancedMode();
-                vibrateFeedback(40);
-            }
-        });
-        LinearLayout.LayoutParams advancedP = new LinearLayout.LayoutParams(dp(140), dp(32));
-        advancedP.setMargins(0, dp(4), 0, dp(2));
-        layout.addView(advancedModeBtn, advancedP);
-
-        TextView advancedHint = new TextView(this);
-        advancedHint.setTextColor(0xFF64748B);
-        advancedHint.setTextSize(9);
-        advancedHint.setGravity(Gravity.CENTER);
-        advancedHint.setText("Продвинутый режим — повышенная чувствительность");
-        advancedHint.setPadding(0, 0, 0, dp(6));
-        layout.addView(advancedHint);
-
-        // Debug Mode Toggle
         Button debugModeBtn = new Button(this);
         debugModeBtn.setText(mDebugMode ? "🔧 Отладка: ВКЛ" : "🔧 Отладка: ВЫКЛ");
         debugModeBtn.setTextSize(10);
         debugModeBtn.setBackground(createPillDrawable(0xFF1E293B, 0xFF334155, dp(15)));
         debugModeBtn.setTextColor(0xFFE2E8F0);
-        debugModeBtn.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                mDebugMode = !mDebugMode;
-                savePreferences();
-                debugModeBtn.setText(mDebugMode ? "🔧 Отладка: ВКЛ" : "🔧 Отладка: ВЫКЛ");
-                if (mDebugMode) {
-                    addDiagnosticLog("🔧 Режим отладки включён");
-                } else {
-                    addDiagnosticLog("🔧 Режим отладки выключен");
-                }
-                vibrateFeedback(40);
-            }
+        debugModeBtn.setOnClickListener(v -> {
+            mDebugMode = !mDebugMode;
+            savePreferences();
+            debugModeBtn.setText(mDebugMode ? "🔧 Отладка: ВКЛ" : "🔧 Отладка: ВЫКЛ");
+            if (mDebugMode) addDiagnosticLog("🔧 Debug mode enabled");
+            else addDiagnosticLog("🔧 Debug mode disabled");
+            vibrateFeedback(40);
         });
         LinearLayout.LayoutParams debugP = new LinearLayout.LayoutParams(dp(140), dp(32));
         debugP.setMargins(0, dp(4), 0, dp(6));
         layout.addView(debugModeBtn, debugP);
 
+        Button testVibBtn = new Button(this);
+        testVibBtn.setText("📳 Проверить вибро");
+        testVibBtn.setTextSize(10);
+        testVibBtn.setTextColor(0xFF22D3EE);
+        testVibBtn.setBackground(createPillDrawable(0xFF083344, 0xFF0E7490, dp(14)));
+        testVibBtn.setOnClickListener(v -> vibrateFeedback(80));
+        layout.addView(testVibBtn, new LinearLayout.LayoutParams(dp(140), dp(30)));
+
         mSettingsScrollView.addView(layout);
         return mSettingsScrollView;
     }
 
-    private void updateDetectorsForAdvancedMode() {
-        if (mAdvancedMode) {
-            // More sensitive settings for advanced mode
-            if (mWristDetector != null) {
-                mWristDetector.updateSettings(mAngleThreshold * 0.7f, (long)(GESTURE_COOLDOWN_MS * 0.8f), mIsLeftHand, 80, 1200);
-            }
-            if (mPinchDetector != null) {
-                mPinchDetector.updateSettings(mPinchThreshold * 0.8f, (long)(GESTURE_COOLDOWN_MS * 0.8f));
-            }
-            if (mFistDetector != null) {
-                mFistDetector.updateSettings(mClenchThreshold * 0.8f, 900);
-            }
-        } else {
-            // Normal settings
-            updateDetectors();
-        }
-    }
-
-    private interface TextViewBinder {
-        void bind(TextView tv);
-    }
+    private interface TextViewBinder { void bind(TextView tv); }
 
     private View createSettingRow(String label, String initialVal,
-                                  View.OnClickListener onMinus,
-                                  View.OnClickListener onPlus,
-                                  TextViewBinder binder) {
+                                   View.OnClickListener onMinus,
+                                   View.OnClickListener onPlus,
+                                   TextViewBinder binder) {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.VERTICAL);
         row.setPadding(0, dp(4), 0, dp(4));
@@ -1105,206 +764,8 @@ public class MainActivity extends Activity implements SensorEventListener {
         mSettingsHapticBtn.setText(mHapticsEnabled ? "Виброотклик: ВКЛ" : "Виброотклик: ВЫКЛ");
     }
 
-    private void updateFistGuardButtonText() {
-        if (mSettingsFistGuardBtn == null) return;
-        mSettingsFistGuardBtn.setText(mFistGuardEnabled ? "✊ Режим: через кулак" : "👂 Режим: постоянное слушание");
-    }
-
     // --------------------------------------------------
-    // SCREEN 3: GESTURE TRAINING & CALIBRATION (Обучение)
-    // --------------------------------------------------
-    private View createTrainingScreen() {
-        mTrainingScrollView = new ScrollView(this);
-        mTrainingScrollView.setOverScrollMode(View.OVER_SCROLL_NEVER);
-        mTrainingScrollView.setVerticalScrollBarEnabled(false);
-
-        LinearLayout layout = new LinearLayout(this);
-        layout.setOrientation(LinearLayout.VERTICAL);
-        layout.setGravity(Gravity.CENTER_HORIZONTAL);
-        layout.setPadding(dp(20), dp(44), dp(20), dp(36));
-
-        TextView title = new TextView(this);
-        title.setText("🎓 Обучение жестов");
-        title.setTextColor(0xFFFFFFFF);
-        title.setTextSize(13);
-        title.setTypeface(Typeface.DEFAULT_BOLD);
-        title.setGravity(Gravity.CENTER);
-        title.setPadding(0, 0, 0, dp(4));
-        layout.addView(title);
-
-        // --- SECTION A: SELECTION MENU ---
-        mTrainingMenuLayout = new LinearLayout(this);
-        mTrainingMenuLayout.setOrientation(LinearLayout.VERTICAL);
-        mTrainingMenuLayout.setGravity(Gravity.CENTER_HORIZONTAL);
-
-        TextView menuSub = new TextView(this);
-        menuSub.setText("Выберите жест для калибровки:");
-        menuSub.setTextColor(0xFF94A3B8);
-        menuSub.setTextSize(10);
-        menuSub.setGravity(Gravity.CENTER);
-        menuSub.setPadding(0, 0, 0, dp(6));
-        mTrainingMenuLayout.addView(menuSub);
-
-        mTrainingMenuLayout.addView(createTrainingChoiceButton("🔄 След. трек (Вращение наружу)", new Runnable() {
-            @Override
-            public void run() { startGestureTraining(TRAINING_OUTWARD); }
-        }));
-        mTrainingMenuLayout.addView(createTrainingChoiceButton("🔄 Пред. трек (Вращение внутрь)", new Runnable() {
-            @Override
-            public void run() { startGestureTraining(TRAINING_INWARD); }
-        }));
-        mTrainingMenuLayout.addView(createTrainingChoiceButton("✌️ Play/Pause (Щипок)", new Runnable() {
-            @Override
-            public void run() { startGestureTraining(TRAINING_PINCH); }
-        }));
-        mTrainingMenuLayout.addView(createTrainingChoiceButton("✊ Активация (Кулак)", new Runnable() {
-            @Override
-            public void run() { startGestureTraining(TRAINING_FIST); }
-        }));
-
-        layout.addView(mTrainingMenuLayout);
-
-        // --- SECTION B: ACTIVE TRAINING MODE ---
-        mTrainingActiveLayout = new LinearLayout(this);
-        mTrainingActiveLayout.setOrientation(LinearLayout.VERTICAL);
-        mTrainingActiveLayout.setGravity(Gravity.CENTER_HORIZONTAL);
-        mTrainingActiveLayout.setVisibility(View.GONE);
-
-        mTrainingGestureTitle = new TextView(this);
-        mTrainingGestureTitle.setTextColor(0xFF22D3EE);
-        mTrainingGestureTitle.setTextSize(12);
-        mTrainingGestureTitle.setTypeface(Typeface.DEFAULT_BOLD);
-        mTrainingGestureTitle.setGravity(Gravity.CENTER);
-        mTrainingActiveLayout.addView(mTrainingGestureTitle);
-
-        mTrainingInstructionText = new TextView(this);
-        mTrainingInstructionText.setTextColor(0xFFCBD5E1);
-        mTrainingInstructionText.setTextSize(10);
-        mTrainingInstructionText.setGravity(Gravity.CENTER);
-        mTrainingInstructionText.setPadding(0, dp(2), 0, dp(4));
-        mTrainingActiveLayout.addView(mTrainingInstructionText);
-
-        mTrainingRepsCounter = new TextView(this);
-        mTrainingRepsCounter.setTextColor(0xFFFFFFFF);
-        mTrainingRepsCounter.setTextSize(16);
-        mTrainingRepsCounter.setTypeface(Typeface.DEFAULT_BOLD);
-        mTrainingRepsCounter.setGravity(Gravity.CENTER);
-        mTrainingRepsCounter.setText("0 / 5");
-        mTrainingActiveLayout.addView(mTrainingRepsCounter);
-
-        mTrainingProgressBar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
-        mTrainingProgressBar.setMax(5);
-        mTrainingProgressBar.setProgress(0);
-        LinearLayout.LayoutParams progP = new LinearLayout.LayoutParams(dp(140), dp(8));
-        progP.setMargins(0, dp(3), 0, dp(5));
-        mTrainingActiveLayout.addView(mTrainingProgressBar, progP);
-
-        mTrainingLiveFeedbackText = new TextView(this);
-        mTrainingLiveFeedbackText.setTextColor(0xFF94A3B8);
-        mTrainingLiveFeedbackText.setTextSize(10);
-        mTrainingLiveFeedbackText.setGravity(Gravity.CENTER);
-        mTrainingLiveFeedbackText.setText("Делайте жест - авто-подтверждение");
-        mTrainingActiveLayout.addView(mTrainingLiveFeedbackText);
-
-        // Manual confirm button is no longer needed with auto-confirm, keeping for future use
-        mTrainingConfirmBtn = new Button(this);
-        mTrainingConfirmBtn.setText("✓ Подтвердить");
-        mTrainingConfirmBtn.setTextSize(12);
-        mTrainingConfirmBtn.setTypeface(Typeface.DEFAULT_BOLD);
-        mTrainingConfirmBtn.setTextColor(0xFF000000);
-        mTrainingConfirmBtn.setBackground(createPillDrawable(0xFF22C55E, 0xFF16A34A, dp(16)));
-        mTrainingConfirmBtn.setVisibility(View.GONE); // Hidden by default with auto-confirm
-        mTrainingConfirmBtn.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) { confirmTrainingRepetition(); }
-        });
-        LinearLayout.LayoutParams confirmP = new LinearLayout.LayoutParams(dp(160), dp(36));
-        confirmP.setMargins(0, dp(6), 0, dp(6));
-        mTrainingActiveLayout.addView(mTrainingConfirmBtn, confirmP);
-
-        mTrainingSuccessBanner = new TextView(this);
-        mTrainingSuccessBanner.setTextColor(0xFF22C55E);
-        mTrainingSuccessBanner.setTextSize(11);
-        mTrainingSuccessBanner.setTypeface(Typeface.DEFAULT_BOLD);
-        mTrainingSuccessBanner.setGravity(Gravity.CENTER);
-        mTrainingSuccessBanner.setPadding(0, dp(4), 0, dp(4));
-        mTrainingSuccessBanner.setVisibility(View.GONE);
-        mTrainingActiveLayout.addView(mTrainingSuccessBanner);
-
-        mTrainingRestartBtn = new Button(this);
-        mTrainingRestartBtn.setText("↺ Повторить");
-        mTrainingRestartBtn.setTextSize(10);
-        mTrainingRestartBtn.setTextColor(0xFF22D3EE);
-        mTrainingRestartBtn.setBackground(createPillDrawable(0xFF083344, 0xFF0E7490, dp(12)));
-        mTrainingRestartBtn.setVisibility(View.GONE);
-        mTrainingRestartBtn.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                startGestureTraining(mActiveTrainingGesture);
-            }
-        });
-        LinearLayout.LayoutParams restartP = new LinearLayout.LayoutParams(dp(150), dp(28));
-        restartP.setMargins(0, dp(3), 0, dp(3));
-        mTrainingActiveLayout.addView(mTrainingRestartBtn, restartP);
-
-        mTrainingBackBtn = new Button(this);
-        mTrainingBackBtn.setText("⬅ Другой жест");
-        mTrainingBackBtn.setTextSize(10);
-        mTrainingBackBtn.setTextColor(0xFFE2E8F0);
-        mTrainingBackBtn.setBackground(createPillDrawable(0xFF1E293B, 0xFF334155, dp(12)));
-        mTrainingBackBtn.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                stopGestureTraining();
-            }
-        });
-        LinearLayout.LayoutParams backP = new LinearLayout.LayoutParams(dp(150), dp(28));
-        backP.setMargins(0, dp(2), 0, dp(4));
-        mTrainingActiveLayout.addView(mTrainingBackBtn, backP);
-
-        layout.addView(mTrainingActiveLayout);
-
-        // --- SECTION C: LIVE SENSORS PREVIEW ---
-        LinearLayout sensorsBox = new LinearLayout(this);
-        sensorsBox.setOrientation(LinearLayout.VERTICAL);
-        sensorsBox.setGravity(Gravity.CENTER_HORIZONTAL);
-        sensorsBox.setPadding(0, dp(8), 0, 0);
-
-        mSensorsGyroText = new TextView(this);
-        mSensorsGyroText.setText("Гиро: Gx:0 Gy:0 Gz:0");
-        mSensorsGyroText.setTextColor(0xFF38BDF8);
-        mSensorsGyroText.setTextSize(9);
-        sensorsBox.addView(mSensorsGyroText);
-
-        mSensorsAccelText = new TextView(this);
-        mSensorsAccelText.setText("Аксель: Ax:0 Ay:0 Az:9.8");
-        mSensorsAccelText.setTextColor(0xFFA78BFA);
-        mSensorsAccelText.setTextSize(9);
-        sensorsBox.addView(mSensorsAccelText);
-
-        mSensorsIntensityBar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
-        mSensorsIntensityBar.setMax(100);
-        mSensorsIntensityBar.setProgress(0);
-        LinearLayout.LayoutParams barP = new LinearLayout.LayoutParams(dp(130), dp(6));
-        barP.setMargins(0, dp(2), 0, dp(4));
-        sensorsBox.addView(mSensorsIntensityBar, barP);
-
-        mSensorsTriggerAlert = new TextView(this);
-        mSensorsTriggerAlert.setText("Датчики активны");
-        mSensorsTriggerAlert.setTextColor(0xFF22C55E);
-        mSensorsTriggerAlert.setTextSize(9);
-        mSensorsTriggerAlert.setTypeface(Typeface.DEFAULT_BOLD);
-        mSensorsTriggerAlert.setGravity(Gravity.CENTER);
-        sensorsBox.addView(mSensorsTriggerAlert);
-
-        layout.addView(sensorsBox);
-
-        mTrainingScrollView.addView(layout);
-        return mTrainingScrollView;
-    }
-
-    // --------------------------------------------------
-    // SCREEN 4: DIAGNOSTICS & LOGGING (Диагностика)
+    // SCREEN 3: DIAGNOSTICS
     // --------------------------------------------------
     private View createDiagnosticsScreen() {
         mDiagnosticsScrollView = new ScrollView(this);
@@ -1325,7 +786,6 @@ public class MainActivity extends Activity implements SensorEventListener {
         title.setPadding(0, 0, 0, dp(8));
         layout.addView(title);
 
-        // Statistics section
         TextView statsTitle = new TextView(this);
         statsTitle.setText("📈 Статистика жестов");
         statsTitle.setTextColor(0xFF22D3EE);
@@ -1339,10 +799,9 @@ public class MainActivity extends Activity implements SensorEventListener {
         mDiagnosticsStatsText.setTextColor(0xFF94A3B8);
         mDiagnosticsStatsText.setTextSize(9);
         mDiagnosticsStatsText.setGravity(Gravity.CENTER);
-        mDiagnosticsStatsText.setText("Следующий: 0\nПредыдущий: 0\nPlay/Pause: 0\nКулак: 0\nОшибки: 0");
+        mDiagnosticsStatsText.setText("Следующий: 0\nПредыдущий: 0\nPlay/Pause: 0");
         layout.addView(mDiagnosticsStatsText);
 
-        // Live sensors section
         TextView sensorsTitle = new TextView(this);
         sensorsTitle.setText("📡 Датчики в реальном времени");
         sensorsTitle.setTextColor(0xFF22D3EE);
@@ -1359,7 +818,6 @@ public class MainActivity extends Activity implements SensorEventListener {
         mDiagnosticsLiveSensorsText.setText("Гиро: X:0.00 Y:0.00 Z:0.00\nАксель: X:0.00 Y:0.00 Z:0.00");
         layout.addView(mDiagnosticsLiveSensorsText);
 
-        // Log section
         TextView logTitle = new TextView(this);
         logTitle.setText("📝 Лог событий");
         logTitle.setTextColor(0xFF22D3EE);
@@ -1380,7 +838,6 @@ public class MainActivity extends Activity implements SensorEventListener {
         mDiagnosticsLogText.setBackground(createPillDrawable(0xFF0F172A, 0xFF1E293B, dp(8)));
         layout.addView(mDiagnosticsLogText);
 
-        // Action buttons
         LinearLayout actionButtons = new LinearLayout(this);
         actionButtons.setOrientation(LinearLayout.HORIZONTAL);
         actionButtons.setGravity(Gravity.CENTER);
@@ -1391,13 +848,10 @@ public class MainActivity extends Activity implements SensorEventListener {
         mDiagnosticsClearBtn.setTextSize(9);
         mDiagnosticsClearBtn.setTextColor(0xFFE2E8F0);
         mDiagnosticsClearBtn.setBackground(createPillDrawable(0xFF1E293B, 0xFF334155, dp(10)));
-        mDiagnosticsClearBtn.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                mDiagnosticsLog.setLength(0);
-                mDiagnosticsLogText.setText("Лог очищен");
-                vibrateFeedback(30);
-            }
+        mDiagnosticsClearBtn.setOnClickListener(v -> {
+            mDiagnosticsLog.setLength(0);
+            mDiagnosticsLogText.setText("Лог очищен");
+            vibrateFeedback(30);
         });
         LinearLayout.LayoutParams clearP = new LinearLayout.LayoutParams(dp(80), dp(28));
         clearP.setMargins(0, 0, dp(4), 0);
@@ -1408,12 +862,9 @@ public class MainActivity extends Activity implements SensorEventListener {
         mDiagnosticsExportBtn.setTextSize(9);
         mDiagnosticsExportBtn.setTextColor(0xFF22D3EE);
         mDiagnosticsExportBtn.setBackground(createPillDrawable(0xFF083344, 0xFF0E7490, dp(10)));
-        mDiagnosticsExportBtn.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                saveDiagnosticsLog();
-                vibrateFeedback(30);
-            }
+        mDiagnosticsExportBtn.setOnClickListener(v -> {
+            saveDiagnosticsLog();
+            vibrateFeedback(30);
         });
         LinearLayout.LayoutParams exportP = new LinearLayout.LayoutParams(dp(80), dp(28));
         actionButtons.addView(mDiagnosticsExportBtn, exportP);
@@ -1425,18 +876,15 @@ public class MainActivity extends Activity implements SensorEventListener {
     }
 
     private void updateDiagnosticsUI() {
-        if (mCurrentScreen != 4) return;
+        if (mCurrentScreen != 3) return;
 
-        // Update statistics
         if (mDiagnosticsStatsText != null) {
             mDiagnosticsStatsText.setText(String.format(
-                "Следующий: %d\nПредыдущий: %d\nPlay/Pause: %d\nКулак: %d\nОшибки: %d",
-                mGestureStatsNext, mGestureStatsPrevious, mGestureStatsPlayPause,
-                mGestureStatsFist, mGestureStatsFailed
+                "Следующий: %d\nПредыдущий: %d\nPlay/Pause: %d",
+                mGestureStatsNext, mGestureStatsPrevious, mGestureStatsPlayPause
             ));
         }
 
-        // Update live sensors
         if (mDiagnosticsLiveSensorsText != null) {
             String sensorState = mSensorRegistrationOk
                     ? "Сенсоры: OK • событий " + mSensorEventCount
@@ -1456,7 +904,6 @@ public class MainActivity extends Activity implements SensorEventListener {
         String time = new SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(new Date(timestamp));
         mDiagnosticsLog.append("[").append(time).append("] ").append(message).append("\n");
 
-        // Keep log size manageable
         if (mDiagnosticsLog.length() > 2000) {
             int start = mDiagnosticsLog.indexOf("\n", 500);
             if (start > 0) {
@@ -1464,7 +911,7 @@ public class MainActivity extends Activity implements SensorEventListener {
             }
         }
 
-        if (mDiagnosticsLogText != null && mCurrentScreen == 4) {
+        if (mDiagnosticsLogText != null && mCurrentScreen == 3) {
             mDiagnosticsLogText.setText(mDiagnosticsLog.toString());
         }
     }
@@ -1477,164 +924,6 @@ public class MainActivity extends Activity implements SensorEventListener {
         } catch (Throwable ignored) {
             addDiagnosticLog("❌ Ошибка сохранения лога");
         }
-    }
-
-    private Button createTrainingChoiceButton(String text, final Runnable action) {
-        Button btn = new Button(this);
-        btn.setText(text);
-        btn.setTextSize(10);
-        btn.setTextColor(0xFFE2E8F0);
-        btn.setBackground(createPillDrawable(0xFF1E293B, 0xFF334155, dp(14)));
-        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(dp(160), dp(32));
-        p.setMargins(0, dp(3), 0, dp(3));
-        btn.setLayoutParams(p);
-        btn.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                vibrateFeedback(30);
-                action.run();
-            }
-        });
-        return btn;
-    }
-
-    private void startGestureTraining(int gesture) {
-        mActiveTrainingGesture = gesture;
-        mTrainingRepsCompleted = 0;
-        mTrainingAccumulatedSum = 0f;
-        mTrainingFinished = false;
-        mTrainingBufferCount = 0;
-        mTrainingBufferHead = 0;
-
-        mTrainingMenuLayout.setVisibility(View.GONE);
-        mTrainingActiveLayout.setVisibility(View.VISIBLE);
-        mTrainingSuccessBanner.setVisibility(View.GONE);
-        mTrainingRestartBtn.setVisibility(View.GONE);
-        mTrainingConfirmBtn.setVisibility(View.GONE); // Hide manual confirm button
-
-        mTrainingProgressBar.setProgress(0);
-        mTrainingRepsCounter.setText("0 / " + TRAINING_TARGET_REPS);
-        mTrainingLiveFeedbackText.setText("Делайте жест - авто-подтверждение");
-        mLastAutoConfirmTime = 0;
-
-        switch (gesture) {
-            case TRAINING_OUTWARD:
-                mTrainingGestureTitle.setText("🔄 Вращение наружу");
-                mTrainingInstructionText.setText(mIsLeftHand
-                    ? "Поверните кисть влево от себя (авто-подтверждение)"
-                    : "Поверните кисть вправо от себя (авто-подтверждение)");
-                break;
-            case TRAINING_INWARD:
-                mTrainingGestureTitle.setText("🔄 Вращение внутрь");
-                mTrainingInstructionText.setText(mIsLeftHand
-                    ? "Поверните кисть вправо к телу (авто-подтверждение)"
-                    : "Поверните кисть влево к телу (авто-подтверждение)");
-                break;
-            case TRAINING_PINCH:
-                mTrainingGestureTitle.setText("✌️ Щипок пальцами");
-                mTrainingInstructionText.setText("Сделайте четкий щипок пальцами (авто-подтверждение)");
-                break;
-            case TRAINING_FIST:
-                mTrainingGestureTitle.setText("✊ Активация (Кулак)");
-                mTrainingInstructionText.setText("Энергично сожмите кисть в кулак (авто-подтверждение)");
-                break;
-        }
-        vibrateFeedback(40);
-    }
-
-    private void resetTrainingState() {
-        mActiveTrainingGesture = TRAINING_NONE;
-        mTrainingFinished = false;
-        mTrainingBufferCount = 0;
-        mTrainingBufferHead = 0;
-        if (mTrainingMenuLayout != null) mTrainingMenuLayout.setVisibility(View.VISIBLE);
-        if (mTrainingActiveLayout != null) mTrainingActiveLayout.setVisibility(View.GONE);
-        if (mTrainingConfirmBtn != null) mTrainingConfirmBtn.setVisibility(View.GONE);
-        if (mWristDetector != null) mWristDetector.reset();
-        if (mPinchDetector != null) mPinchDetector.reset();
-        if (mFistDetector != null) mFistDetector.reset();
-    }
-
-    private void stopGestureTraining() {
-        mActiveTrainingGesture = TRAINING_NONE;
-        mTrainingFinished = false;
-        mTrainingMenuLayout.setVisibility(View.VISIBLE);
-        mTrainingActiveLayout.setVisibility(View.GONE);
-        if (mTrainingConfirmBtn != null) mTrainingConfirmBtn.setVisibility(View.GONE);
-        vibrateFeedback(25);
-    }
-
-    private void recordTrainingRepetition(float val, final String name) {
-        mLastGestureTimestamp = SystemClock.elapsedRealtime();
-        mTrainingRepsCompleted++;
-        mTrainingAccumulatedSum += val;
-        vibrateFeedback(60);
-
-        mMainHandler.post(new Runnable() {
-            @Override
-            public void run() {
-                if (mTrainingRepsCounter != null) {
-                    mTrainingRepsCounter.setText(mTrainingRepsCompleted + " / " + TRAINING_TARGET_REPS);
-                }
-                if (mTrainingProgressBar != null) {
-                    mTrainingProgressBar.setProgress(mTrainingRepsCompleted);
-                }
-                if (mTrainingLiveFeedbackText != null) {
-                    mTrainingLiveFeedbackText.setText("Отлично! Движение #" + mTrainingRepsCompleted + " записано");
-                }
-
-                if (mTrainingRepsCompleted >= TRAINING_TARGET_REPS) {
-                    if (mTrainingConfirmBtn != null) mTrainingConfirmBtn.setVisibility(View.GONE);
-                    completeTraining();
-                }
-            }
-        });
-    }
-
-    private void completeTraining() {
-        mTrainingFinished = true;
-        vibrateFeedback(140);
-
-        float avg = mTrainingAccumulatedSum / (float) TRAINING_TARGET_REPS;
-        String resultMsg = "";
-
-        // Improved calibration formulas with better sensitivity ranges
-        if (mActiveTrainingGesture == TRAINING_OUTWARD || mActiveTrainingGesture == TRAINING_INWARD) {
-            // For wrist rotation: use a more adaptive formula based on average gyro speed
-            mAngleThreshold = Math.max(20f, Math.min(70f, (avg / 3.5f) * 0.9f)); // avg = deg/s
-            resultMsg = "Порог вращения: " + ((int) mAngleThreshold) + "°";
-            if (mSettingsAngleText != null) mSettingsAngleText.setText(((int) mAngleThreshold) + "°");
-        } else if (mActiveTrainingGesture == TRAINING_PINCH) {
-            // For pinch: more sensitive threshold calculation
-            mPinchThreshold = Math.max(1.2f, Math.min(3.2f, 1.0f + 2.0f * Math.max(0f, avg - 1.0f)));
-            resultMsg = String.format(Locale.US, "Порог щипка: %.1f g", mPinchThreshold);
-            if (mSettingsPinchText != null) mSettingsPinchText.setText(String.format(Locale.US, "%.1f g", mPinchThreshold));
-        } else if (mActiveTrainingGesture == TRAINING_FIST) {
-            // For fist: improved threshold with better range
-            mClenchThreshold = Math.max(1.4f, Math.min(4.0f, 1.0f + 2.0f * Math.max(0f, avg - 1.0f)));
-            resultMsg = String.format(Locale.US, "Порог активации (кулак): %.1f g", mClenchThreshold);
-            if (mSettingsClenchText != null) mSettingsClenchText.setText(String.format(Locale.US, "%.1f g", mClenchThreshold));
-        }
-
-        savePreferences();
-        updateDetectors();
-
-        final String bannerText = "✅ Жест откалиброван!\n" + resultMsg;
-        mMainHandler.post(new Runnable() {
-            @Override
-            public void run() {
-                if (mTrainingSuccessBanner != null) {
-                    mTrainingSuccessBanner.setText(bannerText);
-                    mTrainingSuccessBanner.setVisibility(View.VISIBLE);
-                }
-                if (mTrainingRestartBtn != null) {
-                    mTrainingRestartBtn.setVisibility(View.VISIBLE);
-                }
-                if (mTrainingLiveFeedbackText != null) {
-                    mTrainingLiveFeedbackText.setText("Калибровка сохранена в памяти часов!");
-                }
-            }
-        });
     }
 
     // ==========================================
@@ -1654,14 +943,12 @@ public class MainActivity extends Activity implements SensorEventListener {
                 if (Math.abs(diffX) > Math.abs(diffY)) {
                     if (Math.abs(diffX) > SWIPE_MIN_DISTANCE && Math.abs(velocityX) > SWIPE_THRESHOLD_VELOCITY) {
                         if (diffX > 0) {
-                            // User swiped Left-to-Right -> Go to PREVIOUS screen
                             if (mCurrentScreen > 0) {
                                 switchToScreen(mCurrentScreen - 1);
                                 vibrateFeedback(25);
                                 return true;
                             }
                         } else {
-                            // User swiped Right-to-Left -> Go to NEXT screen
                             if (mCurrentScreen < NUM_SCREENS - 1) {
                                 switchToScreen(mCurrentScreen + 1);
                                 vibrateFeedback(25);
@@ -1675,7 +962,6 @@ public class MainActivity extends Activity implements SensorEventListener {
         });
     }
 
-    // Intercept touch events without blocking button clicks
     @Override
     public boolean dispatchTouchEvent(MotionEvent ev) {
         if (mGestureDetector != null) {
@@ -1685,7 +971,7 @@ public class MainActivity extends Activity implements SensorEventListener {
     }
 
     // ==========================================
-    // ROTARY BEZEL (TOUCH BEZEL ON SM-R860)
+    // ROTARY BEZEL
     // ==========================================
     @Override
     public boolean onGenericMotionEvent(MotionEvent event) {
@@ -1704,19 +990,14 @@ public class MainActivity extends Activity implements SensorEventListener {
         vibrateFeedback(18);
 
         if (mCurrentScreen == 1) {
-            // Screen 1: Player -> Adjust volume up/down
             adjustVolume(delta > 0 ? 1 : -1);
         } else if (mCurrentScreen == 0 && mTileScrollView != null) {
-            // Screen 0: Tile -> Scroll content
             mTileScrollView.smoothScrollBy(0, (int) (delta * 80));
         } else if (mCurrentScreen == 2 && mSettingsScrollView != null) {
-            // Screen 2: Settings -> Scroll content
             mSettingsScrollView.smoothScrollBy(0, (int) (delta * 80));
-        } else if (mCurrentScreen == 3 && mTrainingScrollView != null) {
-            // Screen 3: Gesture Training -> Scroll content
-            mTrainingScrollView.smoothScrollBy(0, (int) (delta * 80));
+        } else if (mCurrentScreen == 3 && mDiagnosticsScrollView != null) {
+            mDiagnosticsScrollView.smoothScrollBy(0, (int) (delta * 80));
         } else {
-            // Screen 0: Tile -> Bezel rotates between screens
             mRotaryAccumulator += delta;
             if (mRotaryAccumulator > 0.7f) {
                 switchToScreen(Math.min(NUM_SCREENS - 1, mCurrentScreen + 1));
@@ -1728,9 +1009,7 @@ public class MainActivity extends Activity implements SensorEventListener {
         }
     }
 
-    // Hardware back button navigation
     @Override
-    @SuppressWarnings("deprecation")
     public void onBackPressed() {
         if (mCurrentScreen > 0) {
             switchToScreen(mCurrentScreen - 1);
@@ -1742,11 +1021,6 @@ public class MainActivity extends Activity implements SensorEventListener {
 
     private void switchToScreen(int screenIndex) {
         if (screenIndex < 0 || screenIndex >= NUM_SCREENS) return;
-        if (screenIndex != mCurrentScreen && mActiveTrainingGesture != TRAINING_NONE) {
-            // Otherwise processSensors keeps routing every sample to training and
-            // real gestures are never detected.
-            resetTrainingState();
-        }
         mCurrentScreen = screenIndex;
         mRotaryAccumulator = 0f;
 
@@ -1760,7 +1034,7 @@ public class MainActivity extends Activity implements SensorEventListener {
     }
 
     // ==========================================
-    // HARDWARE SENSOR PROCESSING & GESTURE ENGINE
+    // SENSOR PROCESSING & GESTURE ENGINE
     // ==========================================
     private synchronized void registerSensors() {
         if (mSensorManager == null) return;
@@ -1792,7 +1066,6 @@ public class MainActivity extends Activity implements SensorEventListener {
         } catch (Throwable ignored) {}
         if (mWristDetector != null) mWristDetector.reset();
         if (mPinchDetector != null) mPinchDetector.reset();
-        if (mFistDetector != null) mFistDetector.reset();
     }
 
     @Override
@@ -1810,11 +1083,8 @@ public class MainActivity extends Activity implements SensorEventListener {
             mLastAz = event.values[2];
         }
 
-        // Detectors are fed once per accelerometer sample (gyro just refreshes the
-        // latest values). Feeding on every event duplicated acc samples with tiny dt,
-        // which inflated jerk in FistClenchDetector and caused phantom arming.
         if (event.sensor.getType() == Sensor.TYPE_ACCELEROMETER) {
-            long eventMs = event.timestamp / 1_000_000L; // nanoseconds since boot -> milliseconds
+            long eventMs = event.timestamp / 1_000_000L;
             processSensors(eventMs, mLastGx, mLastGy, mLastGz, mLastAx, mLastAy, mLastAz);
         }
         updateLiveSensorsUI();
@@ -1823,195 +1093,69 @@ public class MainActivity extends Activity implements SensorEventListener {
     @Override
     public void onAccuracyChanged(Sensor sensor, int accuracy) {}
 
-    // ==========================================
-    // HARDWARE SENSOR PROCESSING & GESTURE ENGINE
-    // ==========================================
     private synchronized void processSensors(long now, float gx, float gy, float gz,
-                                             float ax, float ay, float az) {
-        if (mActiveTrainingGesture != TRAINING_NONE && !mTrainingFinished) {
-            processTraining(now, gx, gy, gz, ax, ay, az);
-            // Keep wrist detector window warm so live angle is visible on screen 3
-            if (mWristDetector != null
-                    && (mActiveTrainingGesture == TRAINING_OUTWARD
-                        || mActiveTrainingGesture == TRAINING_INWARD)) {
-                mWristDetector.process(now, gx, gy, gz, ax, ay, az);
-            }
+                                              float ax, float ay, float az) {
+        if (now - mLastGestureTimestamp < CROSS_GESTURE_DEBOUNCE_MS) return;
+
+        int wrist = mWristDetector.process(now, gx, gy, gz, ax, ay, az);
+        if (wrist == WristRotationDetector.RESULT_NEXT) {
+            mLastGestureTimestamp = now;
+            triggerGestureAction("Вращение наружу", "Следующий трек", KeyEvent.KEYCODE_MEDIA_NEXT);
+            return;
+        } else if (wrist == WristRotationDetector.RESULT_PREVIOUS) {
+            mLastGestureTimestamp = now;
+            triggerGestureAction("Вращение внутрь", "Предыдущий трек", KeyEvent.KEYCODE_MEDIA_PREVIOUS);
             return;
         }
 
-        if (now - mLastGestureTimestamp < CROSS_GESTURE_DEBOUNCE_MS) return;
-
-        if (mFistGuardEnabled) {
-            int fist = mFistDetector.process(now, gx, gy, gz, ax, ay, az);
-            if (fist == FistClenchDetector.RESULT_ACTIVATE) {
-                mLastGestureTimestamp = now;
-                mIsArmed = true;
-                mArmedUntilTime = now + ARM_GUARD_WINDOW_MS;
-                vibrateDoublePulse();
-                triggerGestureAction("Сжатие кулака", "🔓 Взведено (12с)", -1);
-                return;
-            }
+        int pinch = mPinchDetector.process(now, gx, gy, gz, ax, ay, az);
+        if (pinch == PinchDetector.RESULT_PLAY_PAUSE) {
+            mLastGestureTimestamp = now;
+            mIsPlaying = !mIsPlaying;
+            if (mPlayerPlayPauseBtn != null) mPlayerPlayPauseBtn.setText(mIsPlaying ? "⏸" : "▶");
+            triggerGestureAction("Щипок 2 пальцами", mIsPlaying ? "Воспроизведение" : "Пауза", KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE);
+            return;
         }
 
-        boolean canExecuteMedia = !mFistGuardEnabled || (mIsArmed && now <= mArmedUntilTime);
-        if (canExecuteMedia) {
-            int wrist = mWristDetector.process(now, gx, gy, gz, ax, ay, az);
-            if (wrist == WristRotationDetector.RESULT_NEXT) {
-                mLastGestureTimestamp = now;
-                mIsArmed = true;
-                mArmedUntilTime = now + ARM_GUARD_WINDOW_MS;
-                triggerGestureAction("Вращение наружу", "Следующий трек", KeyEvent.KEYCODE_MEDIA_NEXT);
-                return;
-            } else if (wrist == WristRotationDetector.RESULT_PREVIOUS) {
-                mLastGestureTimestamp = now;
-                mIsArmed = true;
-                mArmedUntilTime = now + ARM_GUARD_WINDOW_MS;
-                triggerGestureAction("Вращение внутрь", "Предыдущий трек", KeyEvent.KEYCODE_MEDIA_PREVIOUS);
-                return;
-            }
-
-            int pinch = mPinchDetector.process(now, gx, gy, gz, ax, ay, az);
-            if (pinch == DoublePinchDetector.RESULT_PLAY_PAUSE) {
-                mLastGestureTimestamp = now;
-                mIsArmed = true;
-                mArmedUntilTime = now + ARM_GUARD_WINDOW_MS;
-                mIsPlaying = !mIsPlaying;
-                if (mPlayerPlayPauseBtn != null) mPlayerPlayPauseBtn.setText(mIsPlaying ? "⏸" : "▶");
-                triggerGestureAction("Двойной щипок", mIsPlaying ? "Воспроизведение" : "Пауза", KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE);
-                return;
-            }
-        } else if (mFistGuardEnabled && (!mIsArmed || now > mArmedUntilTime)) {
-            if (now - mLastGuardNotifyTime > 2000) {
-                mLastGuardNotifyTime = now;
-                notifyActivationNeeded();
-            }
-        }
-
-        // Update diagnostics UI with sensor data
         updateDiagnosticsUI();
     }
 
-    private void processTraining(long now, float gx, float gy, float gz,
-                                 float ax, float ay, float az) {
-        float value = 0f;
-        boolean validDir = true;
+    private void triggerGestureAction(final String gestureName, final String actionName, final int keycode) {
+        vibrateFeedback(60);
 
-        if (mActiveTrainingGesture == TRAINING_OUTWARD || mActiveTrainingGesture == TRAINING_INWARD) {
-            // Improved wrist rotation detection using gyroscope magnitude
-            float gyroMag = (float) Math.sqrt(gx * gx + gy * gy + gz * gz);
-            value = (float) Math.toDegrees(gyroMag);
-            boolean isOutward = mIsLeftHand ? (gy < 0) : (gy > 0);
-            validDir = (mActiveTrainingGesture == TRAINING_OUTWARD && isOutward)
-                    || (mActiveTrainingGesture == TRAINING_INWARD && !isOutward);
-        } else {
-            value = (float) Math.sqrt(ax * ax + ay * ay + az * az) / 9.80665f;
+        if (keycode == KeyEvent.KEYCODE_MEDIA_NEXT) {
+            mGestureStatsNext++;
+        } else if (keycode == KeyEvent.KEYCODE_MEDIA_PREVIOUS) {
+            mGestureStatsPrevious++;
+        } else if (keycode == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE) {
+            mGestureStatsPlayPause++;
         }
 
-        // Store in ring buffer
-        mTrainingBufferValue[mTrainingBufferHead] = value;
-        mTrainingBufferTime[mTrainingBufferHead] = now;
-        mTrainingBufferValidDir[mTrainingBufferHead] = validDir;
-        mTrainingBufferHead = (mTrainingBufferHead + 1) % TRAINING_BUFFER_SIZE;
-        if (mTrainingBufferCount < TRAINING_BUFFER_SIZE) mTrainingBufferCount++;
+        addDiagnosticLog("✅ " + gestureName + " -> " + actionName);
 
-        // Training records even tiny motions: wrist >25 deg/s, pinch/fist >0.05 g deviation from gravity.
-        final boolean isWristTraining = mActiveTrainingGesture == TRAINING_OUTWARD
-                || mActiveTrainingGesture == TRAINING_INWARD;
-        final float signal = isWristTraining ? value : Math.abs(value - 1.0f);
-        final float minThreshold = isWristTraining ? 25f
-                : (mActiveTrainingGesture == TRAINING_PINCH ? 0.05f : 0.06f);
-        final boolean motionDetected = validDir && signal >= minThreshold;
+        sendMediaKey(keycode);
 
-        boolean prevAbove = false;
-        if (isWristTraining && mTrainingBufferCount >= 2) {
-            int prevIdx = (mTrainingBufferHead - 2 + TRAINING_BUFFER_SIZE) % TRAINING_BUFFER_SIZE;
-            prevAbove = mTrainingBufferValidDir[prevIdx]
-                    && mTrainingBufferValue[prevIdx] >= minThreshold;
-        }
-        boolean confirm = motionDetected && (!isWristTraining || prevAbove);
-        if (confirm && now - mLastAutoConfirmTime > AUTO_CONFIRM_COOLDOWN_MS) {
-            mLastAutoConfirmTime = now;
-            recordTrainingRepetition(value, "Авто-подтверждение");
-            return;
-        }
-
-        mMainHandler.post(new Runnable() {
-            @Override
-            public void run() {
-                if (mTrainingLiveFeedbackText != null) {
-                    mTrainingLiveFeedbackText.setText(motionDetected
-                        ? "✔ Жест зафиксирован..."
-                        : "Делайте жест...");
-                }
+        mMainHandler.post(() -> {
+            if (mTileLastGestureText != null) {
+                mTileLastGestureText.setText("⚡ " + gestureName + " -> " + actionName);
             }
+            updateDiagnosticsUI();
         });
     }
 
-    // Manual confirmation method is no longer needed with auto-confirm
-    // Kept for potential future use or manual override
-    private void confirmTrainingRepetition() {
-        if (mTrainingFinished || mActiveTrainingGesture == TRAINING_NONE) return;
-
-        long now = SystemClock.elapsedRealtime();
-        float bestValue = 0f;
-        boolean bestValidDir = true;
-
-        // Improved time window analysis - use data from 50–600ms before the tap
-        for (int i = 0; i < mTrainingBufferCount; i++) {
-            int idx = (mTrainingBufferHead - 1 - i + TRAINING_BUFFER_SIZE * 2) % TRAINING_BUFFER_SIZE;
-            long ts = mTrainingBufferTime[idx];
-            long age = now - ts;
-            if (age < 50) continue; // Skip very recent data (tap-induced shake)
-            if (age > 600) break;   // Skip too old data
-            if (mTrainingBufferValue[idx] > bestValue) {
-                bestValue = mTrainingBufferValue[idx];
-                bestValidDir = mTrainingBufferValidDir[idx];
+    private void sendMediaKey(final int keycode) {
+        if (mAudioManager != null) {
+            try {
+                long t = SystemClock.uptimeMillis();
+                mAudioManager.dispatchMediaKeyEvent(new KeyEvent(t, t, KeyEvent.ACTION_DOWN, keycode, 0));
+                mAudioManager.dispatchMediaKeyEvent(new KeyEvent(t, t + 60, KeyEvent.ACTION_UP, keycode, 0));
+                Log.i(TAG, "AudioManager.dispatchMediaKeyEvent() key=" + keycode);
+                writeDiag("key=" + keycode + " dispatched, musicActive=" + mAudioManager.isMusicActive());
+            } catch (Throwable t) {
+                writeDiag("dispatch failed: " + t);
+                Log.e(TAG, "AudioManager dispatch failed", t);
             }
         }
-
-        // Improved minimum thresholds with more realistic values
-        float minThreshold;
-        String errorText;
-        if (mActiveTrainingGesture == TRAINING_OUTWARD || mActiveTrainingGesture == TRAINING_INWARD) {
-            minThreshold = 60f; // reduced from 80f
-            errorText = bestValidDir ? "Сделайте вращение активнее" : "Неверное направление, повторите";
-        } else if (mActiveTrainingGesture == TRAINING_PINCH) {
-            minThreshold = 1.2f; // reduced from 1.3f
-            errorText = "Сделайте щипок активнее";
-        } else {
-            minThreshold = 1.5f; // reduced from 1.8f
-            errorText = "Сожмите кисть сильнее";
-        }
-
-        if (bestValue < minThreshold || (!bestValidDir && (mActiveTrainingGesture == TRAINING_OUTWARD || mActiveTrainingGesture == TRAINING_INWARD))) {
-            vibrateFeedback(25);
-            final String msg = errorText;
-            mMainHandler.post(new Runnable() {
-                @Override
-                public void run() {
-                    if (mTrainingLiveFeedbackText != null) {
-                        mTrainingLiveFeedbackText.setText("⚠ " + msg);
-                    }
-                }
-            });
-            return;
-        }
-
-        recordTrainingRepetition(bestValue, "Записано");
-    }
-
-    private void notifyActivationNeeded() {
-        mMainHandler.post(new Runnable() {
-            @Override
-            public void run() {
-                if (mTileLastGestureText != null) {
-                    mTileLastGestureText.setText("✊ Активация: сожмите кулак");
-                }
-                if (mSensorsTriggerAlert != null) {
-                    mSensorsTriggerAlert.setText("✊ Сожмите кулак для активации");
-                }
-            }
-        });
     }
 
     private void writeDiag(String diag) {
@@ -2023,135 +1167,20 @@ public class MainActivity extends Activity implements SensorEventListener {
         }
     }
 
-    private void vibrateDoublePulse() {
-        if (!mHapticsEnabled) {
-            Log.w(TAG, "Haptics disabled in settings");
-            return;
-        }
-        try {
-            Vibrator v = getVibrator();
-            if (v == null || !v.hasVibrator()) {
-                Log.e(TAG, "Device reports no vibrator");
-                return;
-            }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                // Double pulse: short-strong-short pattern
-                v.vibrate(VibrationEffect.createWaveform(new long[]{0, 40, 50, 60}, new int[]{0, 200, 0, 255}, -1));
-                return;
-            }
-        } catch (Throwable ignored) {}
-        vibrateFeedback(90);
-    }
-
-    private void triggerGestureAction(final String gestureName, final String actionName, final int keycode) {
-        vibrateFeedback(70);
-
-        // Update statistics
-        if (keycode == KeyEvent.KEYCODE_MEDIA_NEXT) {
-            mGestureStatsNext++;
-        } else if (keycode == KeyEvent.KEYCODE_MEDIA_PREVIOUS) {
-            mGestureStatsPrevious++;
-        } else if (keycode == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE) {
-            mGestureStatsPlayPause++;
-        } else if (keycode == -1) {
-            mGestureStatsFist++;
-        }
-
-        // Add to diagnostics log
-        addDiagnosticLog("✅ " + gestureName + " -> " + actionName);
-
-        if (keycode > 0) {
-            sendMediaKey(keycode);
-        }
-
-        mMainHandler.post(new Runnable() {
-            @Override
-            public void run() {
-                if (mTileLastGestureText != null) {
-                    mTileLastGestureText.setText("⚡ " + gestureName + " -> " + actionName);
-                }
-                if (mSensorsTriggerAlert != null) {
-                    mSensorsTriggerAlert.setText("⚡ СРАБОТАЛ: " + gestureName.toUpperCase());
-                    mMainHandler.postDelayed(new Runnable() {
-                        @Override
-                        public void run() {
-                            if (mSensorsTriggerAlert != null) {
-                                mSensorsTriggerAlert.setText("Ожидание жеста...");
-                            }
-                        }
-                    }, 1200);
-                }
-                updateDiagnosticsUI();
-            }
-        });
-    }
-
-    /**
-     * Sends a media key via AudioManager.dispatchMediaKeyEvent.
-     * This routes through the system media button receiver which correctly
-     * forwards to the active Bluetooth device (phone) media session.
-     * Using MediaController directly targets the watch's local session instead.
-     */
-    private void sendMediaKey(final int keycode) {
-        if (mAudioManager != null) {
-            try {
-                dispatchKey(mAudioManager, keycode);
-                Log.i(TAG, "AudioManager.dispatchMediaKeyEvent() called for keycode: " + keycode);
-                writeDiag("key=" + keycode + " dispatched, musicActive=" + mAudioManager.isMusicActive());
-            } catch (Throwable t) {
-                writeDiag("dispatch failed: " + t);
-                Log.e(TAG, "AudioManager dispatch failed", t);
-            }
-        }
-    }
-
-    /** Media key with real timestamps: events with eventTime=0 are dropped by many players (Yandex Music etc). */
-    private static void dispatchKey(android.media.AudioManager am, int keycode) {
-        long t = android.os.SystemClock.uptimeMillis();
-        am.dispatchMediaKeyEvent(new KeyEvent(t, t, KeyEvent.ACTION_DOWN, keycode, 0));
-        am.dispatchMediaKeyEvent(new KeyEvent(t, t + 60, KeyEvent.ACTION_UP, keycode, 0));
-    }
-
-
     private void updateLiveSensorsUI() {
         if (mCurrentScreen != 3) return;
 
-        if (mSensorsGyroText != null) {
+        if (mDiagnosticsLiveSensorsText != null) {
             String sensorState = mSensorRegistrationOk
                     ? "Сенсоры: OK • событий " + mSensorEventCount
                     : "Сенсоры: ОШИБКА регистрации";
             String gyroAvail = (mGyroscope != null) ? mGyroscope.getName() : "НЕТ";
             String accelAvail = (mAccelerometer != null) ? mAccelerometer.getName() : "НЕТ";
-            String gyroLine = sensorState + "\n" + String.format(Locale.US,
-                "Гиро: %s\nАксель: %s\n\nГиро: X:%+.1f Y:%+.1f Z:%+.1f rad/s", gyroAvail, accelAvail, mLastGx, mLastGy, mLastGz);
-            if (mWristDetector != null
-                    && (mActiveTrainingGesture == TRAINING_OUTWARD
-                        || mActiveTrainingGesture == TRAINING_INWARD)) {
-                gyroLine += String.format(Locale.US, "\nУгол: %+.0f° / порог %+.0f°",
-                    mWristDetector.getLiveAngleDegrees(), mWristDetector.getEffectiveThreshold());
-            }
-            mSensorsGyroText.setText(gyroLine);
-        }
-        if (mSensorsAccelText != null) {
-            mSensorsAccelText.setText(String.format(Locale.US,
-                "Аксель: X:%+.1f Y:%+.1f Z:%+.1f m/s²", mLastAx, mLastAy, mLastAz));
-        }
-        if (mSensorsIntensityBar != null) {
-            float speed = (float) Math.sqrt(mLastGx * mLastGx + mLastGy * mLastGy + mLastGz * mLastGz);
-            int percent = Math.min(100, (int) (speed * 20));
-            mSensorsIntensityBar.setProgress(percent);
-        }
-        if (mSensorsTriggerAlert != null) {
-            if (!mSensorRegistrationOk) {
-                mSensorsTriggerAlert.setText("❌ Сенсоры не зарегистрированы");
-                mSensorsTriggerAlert.setTextColor(0xFFEF4444);
-            } else if (mSensorEventCount == 0) {
-                mSensorsTriggerAlert.setText("⏳ Ожидание данных сенсоров...");
-                mSensorsTriggerAlert.setTextColor(0xFFFBBF24);
-            } else {
-                mSensorsTriggerAlert.setText("✅ Датчики активны");
-                mSensorsTriggerAlert.setTextColor(0xFF22C55E);
-            }
+            mDiagnosticsLiveSensorsText.setText(String.format(Locale.US,
+                "%s\nГиро: %s\nАксель: %s\n\nГиро: X:%.2f Y:%.2f Z:%.2f\nАксель: X:%.2f Y:%.2f Z:%.2f",
+                sensorState, gyroAvail, accelAvail,
+                mLastGx, mLastGy, mLastGz, mLastAx, mLastAy, mLastAz
+            ));
         }
     }
 
@@ -2170,7 +1199,6 @@ public class MainActivity extends Activity implements SensorEventListener {
                 return;
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                // Use predefined click effect for short durations, otherwise one-shot with strong amplitude
                 if (milliseconds <= 30) {
                     v.vibrate(VibrationEffect.createPredefined(VibrationEffect.EFFECT_CLICK));
                 } else {
@@ -2209,7 +1237,7 @@ public class MainActivity extends Activity implements SensorEventListener {
     }
 
     // ==========================================
-    // GRAPHIC HELPERS (ROUND WEAR DRAWABLES)
+    // GRAPHIC HELPERS
     // ==========================================
     private GradientDrawable createPillDrawable(int fillColor, int strokeColor, int cornerRadius) {
         GradientDrawable gd = new GradientDrawable();
@@ -2279,7 +1307,6 @@ public class MainActivity extends Activity implements SensorEventListener {
     @Override
     protected void onPause() {
         super.onPause();
-        if (mActiveTrainingGesture != TRAINING_NONE) resetTrainingState();
         unregisterSensors();
         startGestureForegroundService();
     }

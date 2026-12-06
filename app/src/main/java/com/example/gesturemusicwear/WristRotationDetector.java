@@ -4,7 +4,7 @@ import java.util.ArrayList;
 import java.util.Iterator;
 
 /**
- * Universal wrist rotation detector for track switching.
+ * Wrist rotation detector for track switching.
  *
  * Auto-detects the dominant rotation axis (Gyro X, Y, or Z) using variance analysis,
  * applies low-pass filtering and trapezoidal angle integration over a sliding window.
@@ -39,7 +39,7 @@ public class WristRotationDetector {
     private float antiNoiseAccMag;
     private boolean leftHand;
 
-    private static final float ALPHA = 0.8f; // Low-pass filter coefficient
+    private static final float ALPHA = 0.8f;
     private final ArrayList<Sample> samples = new ArrayList<>();
     private long lastGestureTime = 0;
     private long idleStartTime = 0;
@@ -109,7 +109,7 @@ public class WristRotationDetector {
 
         if (samples.size() < 2) return RESULT_NONE;
 
-        // Variance-based dominant axis selection (more robust than sum of absolute values)
+        // Variance-based dominant axis selection
         float meanX = 0, meanY = 0, meanZ = 0;
         for (Sample s : samples) {
             meanX += s.gx;
@@ -163,7 +163,7 @@ public class WristRotationDetector {
             return RESULT_NONE;
         }
 
-        float effectiveThreshold = angleThresholdDegrees; // Use user-set threshold directly
+        float effectiveThreshold = angleThresholdDegrees;
 
         if (leftHand) angleDegrees = -angleDegrees;
         lastAngleDegrees = angleDegrees;
@@ -184,11 +184,9 @@ public class WristRotationDetector {
 
     public float getLastAngleDegrees() { return lastAngleDegrees; }
 
-    /** Current accumulated angle of the live window (for on-device diagnostics). */
     public float getLiveAngleDegrees() {
         if (samples.size() < 2) return 0;
 
-        // Variance-based dominant axis selection matching the main process logic
         float meanX = 0, meanY = 0, meanZ = 0;
         for (Sample s : samples) {
             meanX += s.gx;
